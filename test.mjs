@@ -1,44 +1,204 @@
 import {env} from './dev.mjs'
+import {connect} from './database.mjs'
+import {createHash} from 'node:crypto'
 import assert from 'node:assert/strict'
-const {default:w}=await import('./dist/server/index.js')
-let cookie=''
-async function api(data,auth=false){
- const r=await w.fetch(new Request('https://example.org/api',{method:data?'POST':'GET',headers:{'Content-Type':'application/json',Cookie:auth?cookie:''},body:JSON.stringify(data)}),env)
- if(r.headers.has('set-cookie'))cookie=r.headers.get('set-cookie').split(';')[0]
- return r.json()
+const {default:worker}=await import('./dist/server/index.js')
+
+function client(key,environment=env){
+ let cookie=''
+ return async data=>{
+  const headers={'Content-Type':'application/json',Cookie:cookie}
+  if(key)headers['X-Booking-Key']=key
+  const r=await worker.fetch(new Request('https://example.org/api',{
+   method:data?'POST':'GET',headers,body:JSON.stringify(data)
+  }),environment)
+  if(r.headers.has('set-cookie'))cookie=r.headers.get('set-cookie').split(';')[0]
+  const json=await r.json()
+  assert.equal(typeof json==='string',!r.ok)
+  return json
+ }
 }
-const b={action:'book',day:'2099-01-01',start:540,end:600,person:'王明',note:'private',device:1}
-const both=await Promise.all([api(b),api(b)])
-assert.equal(both.filter(v=>typeof v==='string').length,1)
-assert.match(await api(b),/已有/)
-assert.deepEqual(await api({...b,start:600,end:660}),{})
-assert.deepEqual(await api({...b,device:2}),{})
-assert.equal((await api()).bookings[0].note,'')
-const cancel={action:'cancel',id:1}
-assert.match(await api(cancel),/登录/)
+const key=crypto.randomUUID(),applicant=client(key),second=client(crypto.randomUUID())
+const visitor=client(),admin=client(crypto.randomUUID()),otherAdmin=client()
+const booking={action:'book',day:'2099-01-01',start:540,end:600,person:'王明',note:'private',device:1}
 const login={action:'login',password:'admin'}
-assert.match(await api({...login,password:'invalid'}),/密码不正确/)
-assert.equal((await api()).usingDefault,false)
-assert.deepEqual(await api(login),{})
-assert.equal((await api(undefined,true)).usingDefault,true)
-const firstSession=cookie
-assert.deepEqual(await api(login),{})
-assert.match(await api({action:'password',password:'wrong',newpass:crypto.randomUUID()},true),/密码不正确/)
-assert.match(await api({action:'password',password:'admin',newpass:'short'},true),/至少/)
-assert.equal((await api(undefined,true)).admin,true)
-assert.deepEqual(await api(cancel,true),{})
-assert.deepEqual(await api(b),{})
-const p=crypto.randomUUID()
-assert.deepEqual(await api({action:'password',password:login.password,newpass:p},true),{})
-assert.equal((await api(undefined,true)).usingDefault,false)
-const current=cookie
-cookie=firstSession
-assert.equal((await api(undefined,true)).admin,false)
-cookie=current
-await api({action:'logout'},true)
-assert.equal((await api(undefined,true)).admin,false)
-assert.match(await api({action:'login',password:login.password}),/密码/)
-assert.deepEqual(await api({action:'login',password:p}),{})
-assert.deepEqual(await api({action:'device',id:1,name:'一号',model:'test',active:false,color:1},true),{})
-assert.match(await api(b),/开放/)
-console.log('All checks passed')
+const approve=id=>({action:'approve',id})
+const reject=id=>({action:'reject',id})
+const cancel=id=>({action:'cancel',id})
+const read=async(api,id)=>(await api()).bookings.find(x=>x.id===id)
+const device={action:'device',id:1,name:'电压钳',model:'',active:true,color:0}
+const raw=async()=>JSON.parse((await env.DB.prepare('SELECT data FROM state').first()).data)
+assert.deepEqual((await visitor()).devices,[{id:1,name:'电压钳',model:'',active:true,color:0}])
+assert.match(await visitor({...booking,device:2}),/开放/)
+assert.match(await client('not-a-uuid')(booking),/标识/)
+for(const invalid of [
+ {day:'2099-02-30'}, {day:'2099-01-01T00:00:00Z'}, {start:545},
+ {start:450}, {start:600}, {end:1350}, {end:'600'}, {person:'  '},
+ {person:{}}, {note:'长'.repeat(201)}
+])assert.equal(typeof await applicant({...booking,...invalid}),'string')
+
+// Neither applicant-controlled fields nor a missing browser key can grant approval.
+const forged={...booking,review:'approved',mine:true,admin:true,canceled:true,reason:'test',ownerHash:key}
+const results=await Promise.all([applicant(forged),applicant(forged)])
+assert.equal(results.filter(r=>typeof r==='string').length,1)
+assert.deepEqual(results.find(r=>r.id),{id:1,review:'pending'})
+assert.equal((await raw()).bookings[0].ownerHash.length,64)
+assert.ok(!JSON.stringify(await raw()).includes(key))
+assert.match(await applicant(booking),/重复提交/)
+assert.deepEqual((await visitor()).bookings,[])
+assert.equal(await read(second,1),undefined)
+const mine=await read(applicant,1)
+assert.equal(mine.mine,true)
+assert.equal(mine.review,'pending')
+assert.equal(mine.note,booking.note)
+assert.ok(!mine.ownerHash&&!mine.canceled&&!mine.reason)
+assert.deepEqual(await second({...booking,person:'陈欢'}),{id:2,review:'pending'})
+const adjacent=await visitor({...booking,start:600,end:660})
+assert.equal(adjacent.review,'pending')
+assert.deepEqual((await visitor()).bookings,[])
+for(const action of [approve(1),reject(1),cancel(1),{...booking,id:1},device]){
+ assert.match(await applicant(action),/登录/)
+}
+
+assert.match(await admin({...login,password:'invalid'}),/密码不正确/)
+assert.equal((await visitor()).usingDefault,false)
+assert.deepEqual(await admin(login),{})
+assert.equal((await admin()).usingDefault,true)
+assert.deepEqual(await otherAdmin(login),{})
+assert.ok(!(await admin()).bookings.some(b=>'ownerHash' in b))
+assert.equal((await read(admin,1)).person,booking.person)
+assert.match(await admin({...booking,id:1}),/已批准/)
+assert.match(await admin(cancel(1)),/已批准/)
+assert.match(await admin({...device,id:undefined}),/一台/)
+assert.match(await admin({...device,id:2}),/一台/)
+assert.match(await admin({...device,active:'false'}),/有效/)
+assert.deepEqual(await admin({...device,active:false}),{})
+assert.match(await admin(approve(1)),/开放/)
+assert.match(await second({...booking,person:'李丹'}),/开放/)
+assert.deepEqual(await admin(device),{})
+
+// A single approval is atomic with rejection of partial and exact overlaps.
+const partial=await second({...booking,start:570,end:630,person:'周宁'})
+assert.deepEqual(await admin({...approve(1),start:600,person:'fake'}),{})
+assert.equal((await read(applicant,1)).start,540)
+assert.equal((await read(applicant,1)).review,'approved')
+for(const id of [2,partial.id]){
+ const rejected=await read(second,id)
+ assert.equal(rejected.review,'rejected')
+ assert.ok(rejected.reason)
+ assert.equal(await read(applicant,id),undefined)
+ assert.match(await admin(approve(id)),/处理/)
+}
+assert.equal((await read(admin,adjacent.id)).review,'pending')
+assert.deepEqual(await admin(approve(adjacent.id)),{})
+assert.match(await admin(reject(1)),/处理/)
+assert.match(await applicant({...booking,start:570,end:660}),/已有/)
+assert.match(await admin(booking),/已有/)
+assert.equal((await read(visitor,1)).note,'')
+assert.equal((await read(visitor,1)).person,'王**')
+assert.equal((await read(visitor,1)).mine,false)
+assert.equal((await read(applicant,1)).person,'王明')
+assert.deepEqual(await admin(cancel(1)),{})
+assert.equal((await read(applicant,1)).canceled,true)
+assert.equal(await read(visitor,1),undefined)
+const retry=await applicant(booking)
+assert.equal(retry.review,'pending')
+assert.match(await admin({...reject(retry.id),reason:'长'.repeat(121)}),/无效/)
+assert.deepEqual(await admin({...reject(retry.id),reason:'  仪器校验  '}),{})
+assert.equal((await read(applicant,retry.id)).reason,'仪器校验')
+assert.equal(await read(second,retry.id),undefined)
+assert.match(await admin({...booking,id:retry.id}),/已批准/)
+
+// Admin creation and changes immediately publish and settle competing requests.
+const original=await second(booking)
+const direct=await admin(booking)
+assert.equal(direct.review,'approved')
+assert.equal((await read(admin,direct.id)).mine,true)
+assert.equal((await read(second,original.id)).review,'rejected')
+const later={...booking,start:660,end:720}
+const wait=await applicant(later)
+assert.deepEqual(await admin({...later,id:direct.id}),direct)
+assert.equal((await read(applicant,wait.id)).review,'rejected')
+const simultaneous=await Promise.all([applicant(booking),second({...booking,person:'吴凡'})])
+assert.equal(simultaneous.filter(r=>typeof r==='string').length,1)
+const first=simultaneous.find(r=>r.id)
+const other=await second({...booking,person:'李云'})
+const decisions=await Promise.all([admin(approve(first.id)),otherAdmin(approve(other.id))])
+assert.equal(decisions.filter(r=>typeof r==='string').length,1)
+assert.deepEqual((await admin()).bookings.filter(r=>[first.id,other.id].includes(r.id)).map(r=>r.review).sort(),['approved','rejected'])
+
+// Password change invalidates all other sessions. Recovery must not log anyone in.
+const p=crypto.randomUUID(),phrase=crypto.randomUUID(),newpass=crypto.randomUUID()
+assert.match(await admin({action:'password',password:'wrong',newpass:p}),/密码不正确/)
+assert.match(await admin({action:'password',password:'admin',newpass:'short'}),/至少/)
+assert.deepEqual(await admin({action:'password',password:login.password,newpass:p}),{})
+assert.equal((await admin()).usingDefault,false)
+assert.equal((await otherAdmin()).admin,false)
+const reset={action:'reset',phrase,newpass}
+assert.match(await visitor(reset),/维护者/)
+env.RESET_SHA256=createHash('sha256').update(phrase).digest('hex')
+assert.match(await visitor({...reset,phrase:'wrong'}),/口令不正确/)
+assert.match(await visitor({...reset,newpass:'short'}),/至少/)
+assert.match(await visitor({...reset,newpass:p}),/不同/)
+assert.deepEqual(await visitor(reset),{})
+assert.equal((await visitor()).admin,false)
+assert.equal((await admin()).admin,false)
+assert.equal((await read(admin,direct.id)).mine,true)
+assert.deepEqual((await raw()).sessions,{})
+assert.ok(!JSON.stringify(await raw()).includes(phrase))
+assert.match(await visitor({...login,password:p}),/密码/)
+assert.match(await visitor(login),/密码/)
+assert.deepEqual(await admin({...login,password:newpass}),{})
+assert.deepEqual(await admin({action:'logout'}),{})
+assert.equal((await admin()).admin,false)
+for(let i=0;i<8;i++)assert.match(await visitor({...reset,phrase:'wrong'}),/口令不正确/)
+assert.match(await visitor(reset),/次数过多/)
+assert.match(await admin({...login,password:newpass}),/次数过多/)
+
+// Existing data keeps its password, old approved slots and cancellations.
+const legacy={DB:connect(':memory:').DB}
+const old=await raw()
+old.fails=0
+delete old.lock
+old.devices=[1,2,3,4].map(id=>({id,name:'电压钳 0'+id+' 号',model:'旧型号',color:id-1,active:true}))
+const oldBooking={device:4,person:'测试',note:'保留',day:'2099-02-01',start:600,end:690}
+old.bookings=[
+ {...oldBooking,id:1},
+ {...oldBooking,id:2,canceled:true},
+ {...oldBooking,id:3,review:'pending'},
+ {...oldBooking,id:4,review:'pending',day:'2001-02-03'}
+]
+legacy.DB.prepare('INSERT INTO state VALUES (1,1,?)').bind(JSON.stringify(old)).run()
+const legacyVisitor=client(null,legacy),legacyAdmin=client(null,legacy)
+assert.deepEqual((await legacyVisitor()).devices,[{id:1,name:'电压钳',model:'',color:0,active:true}])
+assert.equal((await legacyVisitor()).bookings.length,1)
+assert.equal((await read(legacyVisitor,1)).review,'approved')
+assert.match(await legacyVisitor({...oldBooking,action:'book',device:1}),/已有/)
+assert.deepEqual(await legacyAdmin({...login,password:newpass}),{})
+assert.equal((await read(legacyAdmin,1)).note,'保留')
+assert.ok((await legacyAdmin()).bookings.every(b=>b.device===1))
+assert.equal((await read(legacyAdmin,2)).canceled,true)
+assert.match(await legacyAdmin(approve(3)),/已有/)
+assert.match(await legacyAdmin(approve(4)),/开始时间/)
+assert.deepEqual(await legacyAdmin(reject(3)),{})
+legacy.DB.close()
+
+// Two matching sample-device reservations must only occupy one slot after merging.
+const multi={DB:connect(':memory:').DB}
+const records=[
+ {...oldBooking,id:1,device:1}, {...oldBooking,id:2,device:2},
+ {...oldBooking,id:3,device:2,day:'2099-03-05'},
+ {...oldBooking,id:4,device:3,day:'2099-03-05',person:'另一位'},
+ {...oldBooking,id:5,device:3}
+]
+multi.DB.prepare('INSERT INTO state VALUES (1,1,?)').bind(JSON.stringify({...old,bookings:records})).run()
+const migrated=client(crypto.randomUUID(),multi)
+assert.equal((await migrated()).bookings.length,1)
+assert.deepEqual(await migrated({...login,password:newpass}),{})
+assert.deepEqual((await migrated()).bookings.map(r=>r.review),['approved','pending','pending'])
+assert.equal((await migrated(booking)).id,6)
+assert.deepEqual(await migrated(approve(3)),{})
+assert.equal((await read(migrated,4)).review,'rejected')
+assert.deepEqual(JSON.parse(multi.DB.prepare('SELECT data FROM state').first().data).originalBookings,records)
+multi.DB.close()
+console.log('Approval, privacy, recovery, concurrency and compatibility checks passed')

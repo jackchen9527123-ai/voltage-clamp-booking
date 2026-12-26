@@ -1,3 +1,56 @@
-<!doctype html><html lang="zh-CN"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>电压钳预约系统</title><link rel="stylesheet" href="/style.css">
-<header><div class="wrap"><strong><i><svg viewBox="0 0 32 32"><path d="M2 17h6l4-12 7 22 4-13 2 3h5"/></svg></i>电压钳预约系统</strong><nav></nav><div class="account"><button onclick="help()" title="使用帮助" id="help"></button><span></span><button id="admin" onclick="account()"></button></div></div></header>
-<main class="wrap"></main><dialog></dialog><output hidden></output><script src="/app.js"></script></html>
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#f5f5f7">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>电压钳预约系统</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <button class="brand" onclick="go(0)">
+        <svg viewBox="0 0 40 40" aria-hidden="true">
+          <rect width="40" height="40" rx="11" fill="currentColor" stroke="none"/>
+          <path d="M5.5 21h7l4-12 6 22 4-15 2.5 5h5.5" stroke="white" stroke-width="2.8"/>
+        </svg>电压钳预约系统
+      </button>
+      <nav aria-label="主导航"></nav>
+      <div class="account">
+        <button id="help" aria-label="预约帮助" title="预约帮助" onclick="help()"></button>
+        <button id="admin" onclick="account()">管理员登录</button>
+      </div>
+    </div>
+  </header>
+  <main class="wrap"><p class="loading">正在加载预约日历…</p></main>
+  <dialog aria-labelledby="dialog-title"></dialog>
+  <output role="status" hidden></output>
+  <template id="instrument">
+    <svg class="instrument" viewBox="0 0 176 142" fill="none" aria-hidden="true">
+      <circle cx="98" cy="74" r="64" fill="#D2E7FF"/>
+      <path d="M2 54h36V32h31v22h40V20h20v34h46M0 94h22v19h50V96h69v18h34" stroke="#fff" stroke-width="1.7" opacity=".9"/>
+      <g stroke-linejoin="round" stroke-linecap="round">
+        <path d="M36 114v6h14v-6m63-3v8h14v-8" stroke="#627B9E" fill="#627B9E"/>
+        <path d="m23 53 19-17q2-2 6-2h98q7 0 7 7v50q0 4-4 8l-16 15Z" fill="#91B8E9"/>
+        <path d="m23 53 19-17q2-2 6-2h98q3 0 5 2l-20 19Z" fill="#fff"/>
+        <path d="m80 42 29 0m-32 3h29m-32 3h29" stroke="#C7DDFA" stroke-width="1.5"/>
+        <rect x="20" y="51" width="116" height="65" rx="7" fill="#F9FCFF" stroke="#B8D3F5" stroke-width="1.5"/>
+        <rect x="28" y="60" width="64" height="40" rx="4" fill="#204A89" stroke="#D4E6FA" stroke-width="3"/>
+        <path d="M31 70h58m-58 10h58M31 90h58M43 62v36m11-36v36m11-36v36m11-36v36" stroke="#3665A6" stroke-width=".8"/>
+        <path d="M32 85h12l3-16 4 22 3-15 4 9h7l2-14h12l2 14h7" stroke="#67E5FF" stroke-width="2.2"/>
+        <circle cx="104" cy="66" r="2.5" fill="#34C685"/>
+        <path d="M113 66h12M30 107h14m7 0h14m7 0h14" stroke="#95BAE7" stroke-width="3"/>
+        <circle cx="114" cy="85" r="11.5" stroke="#B9D4F3" stroke-width="2" fill="#E3EEFB"/>
+        <circle cx="112" cy="83" r="9" fill="#fff" stroke="#C5D8F1" stroke-width="1.5"/>
+        <path d="m112 83 4-6" stroke="#3687FF" stroke-width="2.3"/>
+        <circle cx="105" cy="106" r="4" fill="#2587FF"/><circle cx="121" cy="106" r="4" fill="#6C84A5"/>
+        <path d="M121 106v3c0 15 28 17 37 1 6-11 0-20-7-26" stroke="#466693" stroke-width="3.5"/>
+        <path d="m155 88-7-9" stroke="#2F5280" stroke-width="6"/>
+      </g>
+    </svg>
+  </template>
+  <script src="/app.js"></script>
+</body>
+</html>

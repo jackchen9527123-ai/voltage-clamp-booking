@@ -10,7 +10,7 @@ await import('./build.mjs')
 const {default:app}=await import('./dist/server/index.js')
 const file=resolve(process.env.DATA_DIR||'data','bookings.sqlite')
 mkdirSync(dirname(file),{recursive:true})
-const env=connect(file)
+const env={...connect(file), RESET_SHA256:process.env.RESET_SHA256}
 const host=process.env.HOST||'127.0.0.1'
 const port=Number(process.env.PORT||3000)
 const server=createServer(async(req,res)=>{
