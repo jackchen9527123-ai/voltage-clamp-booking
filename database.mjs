@@ -1,3 +1,4 @@
+import {createMail} from './mail.mjs'
 import {DatabaseSync} from 'node:sqlite'
 import {readFileSync} from 'node:fs'
 
@@ -7,7 +8,8 @@ export function connect(file){
   if(!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='state'").get()){
     db.exec(readFileSync(new URL('./drizzle/0000.sql', import.meta.url),'utf8'))
   }
-  return {DB:{
+  const mail=createMail(db)
+  return {mail,DB:{
     prepare(sql){
       const statement=db.prepare(sql)
       return {

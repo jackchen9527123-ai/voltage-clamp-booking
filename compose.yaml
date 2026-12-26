@@ -1,6 +1,12 @@
 services:
   booking:
     build: .
+    environment:
+      - RESET_SHA256
+      - MAIL_SETTINGS_KEY
+      - BREVO_API_KEY
+      - MAIL_FROM
+      - PUBLIC_URL
     ports:
       - "127.0.0.1:3000:3000"
     volumes:

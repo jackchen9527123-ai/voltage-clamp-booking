@@ -6,4 +6,5 @@ node_modules/
 .env*
 *.pem
 *.key
+*.enc*
 data-test-*/

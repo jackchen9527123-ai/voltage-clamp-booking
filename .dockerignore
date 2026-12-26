@@ -1,6 +1,7 @@
 .git
 .env*
 *.key
+*.enc*
 *.pem
 data*
 !database.mjs

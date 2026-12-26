@@ -3,6 +3,7 @@ import {mkdirSync} from 'node:fs'
 import {dirname, resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {connect} from './database.mjs'
+import {createSender} from './sender.mjs'
 
 process.chdir(dirname(fileURLToPath(import.meta.url)))
 process.umask(0o077)
@@ -11,6 +12,8 @@ const {default:app}=await import('./dist/server/index.js')
 const file=resolve(process.env.DATA_DIR||'data','bookings.sqlite')
 mkdirSync(dirname(file),{recursive:true})
 const env={...connect(file), RESET_SHA256:process.env.RESET_SHA256}
+env.sender=createSender(dirname(file))
+env.mail.start(env.sender)
 const host=process.env.HOST||'127.0.0.1'
 const port=Number(process.env.PORT||3000)
 const server=createServer(async(req,res)=>{
@@ -43,4 +46,7 @@ server.listen(port,host,()=>{
   console.log('电压钳预约系统已启动，监听 '+host+':'+server.address().port)
   process.send?.(server.address().port)
 })
-for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>server.close(()=>env.DB.close()))
+for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>server.close(async()=>{
+  await env.mail.stop()
+  env.DB.close()
+}))

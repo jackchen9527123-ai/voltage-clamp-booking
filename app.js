@@ -1,6 +1,7 @@
 const $ = q => document.querySelector(q)
 const dlg=$('dialog'), main=$('main')
 const paths = {
+ mail:'M4 4h16q2 0 2 2v12q0 2-2 2H4q-2 0-2-2V6q0-2 2-2M3 6l9 7 9-7',
  calendar:'M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2M7 3v4m10-4v4M3 10h18M7 14h1m4 0h1m4 0h.2M7 17h1m4 0h1',
  list:'M8 5H5v16h14V5h-3M9 3h6v4H9zM9 12h6m-6 4h5',
  history:'M3 12a9 9 0 1 1 2 5M3 6v6h5m4-5v5l3 2',
@@ -74,28 +75,34 @@ async function refresh(force=true){
   toast('连接失败，请刷新后重试')
  }
 }
+async function requestAction(data){
+ const r=await fetch('/api',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(data)})
+ const body=await r.json()
+ if(!r.ok)throw Error(body)
+ return body
+}
 async function post(data,msg,done){
  if(saving)return
  saving=true
  const error=$('#error')
  if(error)error.textContent=''
- dlg.querySelectorAll('button').forEach(el=>el.disabled=true)
+ const controls=Array.from(dlg.querySelectorAll('button:not(:disabled)'))
+ controls.forEach(el=>el.disabled=true)
  try{
-  const r=await fetch('/api',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(data)})
-  const body=await r.json()
-  if(!r.ok)throw Error(body)
+  const body=await requestAction(data)
   dlg.close()
   range=null
   done?.(body)
   await refresh()
   toast(typeof msg==='function'?msg(body):msg)
+  return true
  }catch(e){
   if(dlg.open&&error)error.textContent=e.message
   else toast(e.message)
   await refresh()
  }finally{
   saving=false
-  dlg.querySelectorAll('button').forEach(el=>el.disabled=false)
+  controls.forEach(el=>el.disabled=false)
  }
 }
 function go(i){
@@ -131,7 +138,7 @@ function draw(){
  const action=tab===3?btn('refresh()',icon('refresh')+'刷新','link'):btn('book()',icon('plus')+(state.admin?'新建预约':'申请预约'),'primary')
  const focused=$('#query')&&document.activeElement===$('#query')
  const cursor=focused?$('#query').selectionStart:null
- main.innerHTML=(state.usingDefault?'<div class="reminder">请尽快修改默认管理员密码。'+btn('account(true)','修改密码','link')+'</div>':'')+
+ main.innerHTML=(state.usingDefault?'<div class="reminder">请尽快修改默认管理员密码。'+btn("account('password')",'修改密码','link')+'</div>':'')+
   '<div class="title"><h1>'+title+'</h1>'+(!tab?switcher:action)+'</div>'+
   (tab===0?'<div class="layout"><aside>'+instrument()+mini()+guide()+'</aside><section class="schedule">'+calendar()+'</section></div>':records())
  if(tab!==0)list()
@@ -248,7 +255,7 @@ function book(b){
   '<div class="pair"><label>开始时间<select name="start" onchange="this.form.elements.end.value=+this.value+30">'+options(slots.slice(0,-1),start)+'</select></label><label>结束时间<select name="end">'+options(slots.slice(1),end)+'</select></label></div>'+
   field('申请人姓名','person',b?.person,'text','required maxlength="24" placeholder="请输入真实姓名" autocomplete="name"')+
   field('备注（选填）','note',b?.note,'text','maxlength="200" placeholder="填写实验用途或其他说明"')+
-  '<p class="hint">'+(state.admin?'管理员提交后直接生效，同时段的待审批申请将自动驳回。':'管理员批准后预约生效。请在本浏览器的「我的申请」查看进度。')+'</p>',
+  '<p class="hint">'+(state.admin?'管理员提交后直接生效，同时段的待审批申请将自动驳回。':'管理员批准后生效。'+(state.mail?.ready?(state.mail.applicant?'审批结果将通知 '+esc(maskAddress(state.mail.applicant))+'。':'可在「我的申请」绑定邮箱，接收审批结果。'):'请在本浏览器的「我的申请」查看进度。'))+'</p>',
   x=>{
    const data={...x,action:'book',device:device().id,start:+x.start,end:+x.end,id:b?.id}
    if(data.end<=data.start)return $('#error').textContent='结束时间必须晚于开始时间'
@@ -264,7 +271,7 @@ function book(b){
 function records(){
  const choices=tab===2?['全部','已批准','使用中','已结束']:['全部','待审批','已批准','已驳回','已过期','已取消']
  const caption=tab===1?'这里显示本浏览器提交的申请，清除浏览器数据后将无法在此查看。':tab===3?'请在开始时间前处理申请。批准后，相同时段的其他申请会自动驳回。':'日历和预约记录只展示已获批准的预约。'
- return '<section class="records"><div class="controls"><div class="search">'+icon('search')+'<input type="search" id="query" value="'+esc(query)+'" oninput="query=this.value;list()" placeholder="搜索姓名或日期"></div><select aria-label="筛选状态" onchange="filter=this.value;list()">'+options(choices.map(v=>[v,v==='全部'?'全部状态':v]),filter)+'</select></div><p class="caption">'+caption+'</p><div id="list"></div></section>'
+ return (tab===1||tab===3?mailBanner():'')+'<section class="records"><div class="controls"><div class="search">'+icon('search')+'<input type="search" id="query" value="'+esc(query)+'" oninput="query=this.value;list()" placeholder="姓名、日期或 #编号"></div><select aria-label="筛选状态" onchange="filter=this.value;list()">'+options(choices.map(v=>[v,v==='全部'?'全部状态':v]),filter)+'</select></div><p class="caption">'+caption+'</p><div id="list"></div></section>'
 }
 function badge(b){
  const label=status(b)
@@ -274,11 +281,11 @@ function list(){
  const q=query.toLowerCase().trim()
  const rows=state.bookings.filter(b=>tab===1?b.mine:tab===2?approved(b):state.admin)
  .filter(b=>filter==='全部'||(filter==='已批准'&&tab!==2?approved(b):status(b)===filter))
- .filter(b=>[b.person,b.day,cn(b.day),times(b)].join(' ').toLowerCase().includes(q))
+ .filter(b=>q.startsWith('#')?q==='#'+b.id:[b.person,b.day,cn(b.day),times(b)].join(' ').toLowerCase().includes(q))
  .sort((a,b)=>tab===1?b.id-a.id:tab===3&&filter==='待审批'?a.day.localeCompare(b.day)||a.start-b.start||a.id-b.id:b.day.localeCompare(a.day)||b.start-a.start||b.id-a.id)
  const zero=q?'没有匹配的申请':tab===3&&filter==='待审批'?'暂无待审批申请':tab===1&&filter==='全部'?'还没有提交申请':'暂无记录'
  $('#list').innerHTML=rows.map(b=>btn('detail('+b.id+')',
-  '<div class="who"><b>'+esc(b.person)+'</b><small>'+esc(device().name)+'</small></div>'+
+  '<div class="who"><b>'+esc(b.person)+'</b><small>'+esc(device().name)+' · #'+b.id+'</small></div>'+
   '<div class="when">'+b.day+' 周'+week[weekday(b.day)]+'<small>'+times(b)+'</small></div>'+badge(b)+icon('right'),'record')).join('')||
   '<div class="empty">'+icon(tab===3?'review':'calendar')+'<h3>'+zero+'</h3>'+(tab===1&&!q?btn('go(0)','查看预约日历','link'):'')+'</div>'
 }
@@ -295,7 +302,7 @@ function detail(id){
   actions=btn('cancelBooking('+id+')','取消预约','danger')+(!past(b.day,b.start)?btn('book(find('+id+'))','修改预约','primary'):'')
  }else if(pending(b))extra='<p class="hint">正在等待管理员审批，尚未占用此时段。</p>'
  else if(status(b)==='已过期')extra='<p class="hint">开始前未获批准，请重新申请。</p>'
- const pairs=[['仪器',device().name],['申请人',b.person],['预约日期',b.day+' 周'+week[weekday(b.day)]],['使用时间',times(b)]]
+ const pairs=[['申请编号','#'+b.id],['仪器',device().name],['申请人',b.person],['预约日期',b.day+' 周'+week[weekday(b.day)]],['使用时间',times(b)]]
  if(b.mine||state.admin)pairs.push(['备注',b.note||'无'])
  if(b.reason)pairs.push(['驳回原因',b.reason])
  modal('申请详情','<dl><div><dt>状态</dt><dd>'+badge(b)+'</dd></div>'+pairs.map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl>'+extra+(actions?'<footer>'+actions+'</footer>':''))
@@ -316,6 +323,7 @@ function equipment(){
 function account(action='login'){
  if(state.admin&&action==='login'){
   return modal('管理员',btn('dlg.close();go(3)',icon('review')+'申请审批'+icon('right'),'menu')+
+   btn("mailPanel('admin')",icon('mail')+'邮件通知'+icon('right'),'menu')+
    btn('equipment()',icon('edit')+'仪器设置'+icon('right'),'menu')+
    btn("account('password')",icon('user')+'修改密码'+icon('right'),'menu')+
    btn("post({action:'logout'},'已退出登录',()=>{tab=0;query=''})",'退出登录','signout'))
@@ -332,10 +340,115 @@ function account(action='login'){
   })
  },reset?'重置密码':change?'保存密码':'登录')
 }
+const mailScope=()=>tab===3?'admin':'applicant'
+function mailBanner(){
+ const scope=mailScope(),admin=scope==='admin',m=state.mail||{}
+ const address=m[scope]
+ const label=admin?'新申请提醒':'审批结果通知'
+ const desc=!m.ready?(admin?'配置发件服务后可绑定收件邮箱':'邮件暂未开启，审批结果可在本页查看'):
+   address?'已绑定 '+maskAddress(address):admin?'绑定邮箱，有新申请时自动提醒':'绑定邮箱，批准或驳回时自动提醒'
+ const action=admin&&!m.ready?'配置发信':!m.ready?'了解详情':address?'管理':'绑定邮箱'
+ const status=admin&&m.failed?' · '+m.failed+' 封待重试':''
+ return '<section class="mail-banner"><i>'+icon('mail')+'</i><div><b>'+label+'</b><small>'+esc(desc)+status+'</small></div>'+
+  btn(admin&&!m.ready?'setupSender()':m.ready&&!address?'bindEmail(mailScope())':'mailPanel(mailScope())',action,'link')+'</section>'
+}
+function maskAddress(address){
+ const [name,domain]=address.split('@')
+ return name.slice(0,2)+'•••@'+domain
+}
+function mailPanel(scope){
+ const admin=scope==='admin',m=state.mail||{}
+ if(admin&&!state.admin)return account()
+ const address=m[scope]
+ const summary=admin?'申请人提交预约申请后，系统会向这个邮箱发送待审批提醒。':'绑定后，本浏览器提交的申请获批或被驳回时，你会收到邮件。请勿在公共电脑上绑定个人邮箱。'
+ let body='<p class="hint">'+summary+'</p>'
+ if(!m.ready)body+='<p class="warning">管理员尚未配置发件服务。预约与审批可正常进行。</p>'
+ if(address)body+='<div class="bound">'+icon('check')+esc(address)+'</div>'
+ if(m.ready)body+=btn("bindEmail('"+scope+"')",address?'更换邮箱':'绑定邮箱','primary wide')
+ if(address)body+=btn("removeEmail('"+scope+"')",'解除绑定','link wide')
+ if(admin){
+  body+='<div class="mail-service"><b>发件服务</b><p class="hint">'+(m.ready?'Brevo · '+esc(m.from):'尚未启用')+'</p>'+
+   (m.configurable?btn('setupSender()',m.ready?'更换发件配置':'配置发件服务','link'):'')+'</div>'
+  if(m.ready)body+='<p class="hint">等待发送 '+m.pending+' 封　发送失败 '+m.failed+' 封</p>'
+  if(m.failed&&m.ready)body+=btn("post({action:'mailRetry'},'已重新加入发送队列')",'重试失败邮件','secondary wide')
+ }
+ modal(admin?'管理员邮件通知':'审批结果通知',body)
+}
+function setupSender(){
+ if(!state.admin)return account()
+ if(!state.mail?.configurable)return mailPanel('admin')
+ const setup=(state.usingDefault?'<p class="warning">当前仍在使用公开的默认密码。建议先到「管理员 → 修改密码」更改密码，再配置发信。</p>':'')+
+ '<ol class="mail-steps"><li>登录 <a href="https://app.brevo.com/" rel="noreferrer" target="_blank">Brevo</a>，选择免费版。</li>'+
+ '<li>在「发件人」中添加并验证发件邮箱。</li><li>在「SMTP 与 API」中新建 API 密钥。</li></ol>'+
+ field('已验证的发件邮箱','from',state.mail.from,'email','required maxlength="254" autocomplete="off" placeholder="例如 lab@example.edu.cn"')+
+ field('Brevo API 密钥','apiKey','','password','required minlength="20" maxlength="256" autocomplete="new-password" placeholder="粘贴 API 密钥，不是邮箱密码"')+
+ '<p class="hint">密钥仅在服务端加密保存。验证成功后，请再绑定接收审批提醒的邮箱。</p>'
+ modal('配置发件服务',setup,async x=>{
+  const ok=await post({action:'mailSetup',apiKey:x.apiKey.trim(),from:x.from.trim()},'发件服务已启用')
+  if(ok&&state.mail?.ready)mailPanel('admin')
+ },'验证并保存')
+}
+function bindEmail(scope){
+ modal(scope==='admin'?'绑定管理员邮箱':'绑定申请人邮箱',
+  field('收件邮箱','email','','email','required maxlength="254" autocomplete="email" placeholder="QQ、163 或学校邮箱"')+
+  '<div class="code-line">'+field('邮箱验证码','code','','text','required inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" placeholder="6 位验证码"')+
+  btn("sendCode('"+scope+"')",'获取验证码','secondary','id="getCode"')+'</div>'+
+  '<p class="hint" id="codeHint" role="status">验证码 10 分钟内有效。邮件由 Brevo 发送，绑定后可随时解除。'+(scope==='applicant'?'仅关联本浏览器内的申请，请勿在公共电脑绑定。':'')+'</p>',
+  x=>post({action:'mailBind',scope,email:x.email.trim(),code:x.code.trim()},'绑定成功，已开启邮件通知'),'确认绑定')
+}
+async function sendCode(scope){
+ const form=dlg.querySelector('form'),control=form.elements.email,button=$('#getCode')
+ if(saving||!control.reportValidity())return
+ saving=true
+ const err=$('#error')
+ err.textContent=''
+ button.disabled=true
+ control.readOnly=true
+ const submit=form.querySelector('footer .primary')
+ submit.disabled=true
+ button.textContent='发送中…'
+ try{
+  await requestAction({action:'mailCode',scope,email:control.value.trim()})
+  if(!form.isConnected||!dlg.open)return
+  form.querySelector('#codeHint').textContent='验证码已发出，10 分钟内有效。若未收到，请查看垃圾邮件。'
+  form.elements.code.focus()
+  let left=60
+  const tick=()=>{
+   if(!button.isConnected||!dlg.open)return
+   button.disabled=left>0
+   button.textContent=left>0?left+' 秒后重发':'重新发送'
+   if(left>0){left--;setTimeout(tick,1000)}
+  }
+  tick()
+ }catch(e){
+  err.textContent=e.message
+  button.disabled=false
+  button.textContent='重新发送'
+ }finally{
+  control.readOnly=false
+  submit.disabled=false
+  saving=false
+ }
+}
+function removeEmail(scope,token){
+ modal('停止邮件通知','<p>确认解除此邮箱的通知绑定吗？已有申请和预约将保留。</p>',
+  ()=>post(token?{action:'mailUnsubscribe',token}:{action:'mailUnbind',scope},'已解除邮箱绑定'),'确认解绑')
+}
+function mailRoute(){
+ const route=location.hash.slice(1)
+ if(!state||!route)return
+ history.replaceState(null,'',location.pathname+location.search)
+ if(route==='mine')go(1)
+ else if(route==='review')state.admin?go(3):account()
+ else if(route==='notifications')state.admin?mailPanel('admin'):account()
+ else if(/^unsubscribe=[0-9a-f-]{36}$/i.test(route))removeEmail(null,route.slice('unsubscribe='.length))
+}
 function help(){
- modal('预约帮助','<p>开放时段为北京时间 08:00 至 22:00。点击第一格和最后一格，即可选择连续时段。也可在申请表中调整时间。</p><p>个人申请获批后才会出现在日历上。管理员批准一份申请后，系统会驳回同时段的其他申请。开始前未获批准的申请会过期。</p><p>请使用提交申请时的浏览器查看「我的申请」。清除网站数据会丢失查询凭据。公共电脑上请勿填写敏感信息。</p><p>如需取消或修改，请联系管理员。管理员登录后可审批申请、设置仪器或修改密码。</p>')
+ modal('预约帮助','<p>开放时段为北京时间 08:00 至 22:00。点击第一格和最后一格，即可选择连续时段。也可在申请表中调整时间。</p><p>个人申请获批后才会出现在日历上。管理员批准一份申请后，系统会驳回同时段的其他申请。开始前未获批准的申请会过期。</p><p>请使用提交申请时的浏览器查看「我的申请」。清除网站数据会丢失查询凭据。公共电脑上请勿填写敏感信息。</p><p>如需取消或修改，请联系管理员。管理员登录后可审批申请、设置仪器或修改密码。</p><p>在「我的申请」绑定收件邮箱可接收审批结果。管理员在「邮件通知」配置发件服务，并单独绑定新申请提醒邮箱。</p>')
 }
 dlg.addEventListener('cancel',e=>{if(saving)e.preventDefault()})
+dlg.addEventListener('close',()=>{if(!dlg.open)dlg.replaceChildren()})
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!dlg.open)refresh()})
-refresh()
+window.addEventListener('hashchange',mailRoute)
+refresh().then(mailRoute)
 setInterval(()=>{if(!document.hidden&&!dlg.open&&!saving)refresh(false)},30000)

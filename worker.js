@@ -154,12 +154,21 @@ export default {async fetch(req,env){
  const token=await digest((req.headers.get('Cookie')||'').match(/(?:^|; *)clamp=([^;]+)/)?.[1]||'')
  const admin=s.sessions[token]>Date.now()
  const owner=await applicantDigest(req)
- if(req.method==='GET')return send({admin,usingDefault:admin&&!s.pass,devices:s.devices,bookings:visibleBookings(s.bookings,admin,owner)})
+ if(req.method==='GET')return send({
+  admin,usingDefault:admin&&!s.pass,devices:s.devices,bookings:visibleBookings(s.bookings,admin,owner),
+  mail:env.mail?.status(env.sender,admin,owner)??{ready:false,admin:'',applicant:''}
+ })
  check(req.method==='POST'&&req.headers.get('Content-Type')==='application/json'&&Number(req.headers.get('content-length')||0)<12000)
  const x=await req.json()
  check(x&&typeof x==='object'&&!Array.isArray(x)&&typeof x.action==='string')
  const a=x.action
- let error='',response={}
+ if(a.startsWith('mail')){
+  check(env.mail,'邮件功能不可用')
+  if(admin)check((await db.prepare('SELECT rev FROM state WHERE id=1').first())?.rev===row.rev,'资料已更新，请刷新后重试')
+  await env.mail.action(env.sender,x,admin,owner)
+  return send({})
+ }
+ let error='',response={},events=[]
  function field(k,n,required=true){
   if(x[k]==null&&!required)return ''
   check(typeof x[k]==='string'&&x[k].length<=n&&(!required||x[k].trim()))
@@ -198,9 +207,16 @@ export default {async fetch(req,env){
    const d={name:field('name',30),model:field('model',50,false),active:!!x.active,color:x.color??s.devices[0].color}
    check(Number.isInteger(d.color)&&d.color>=0&&d.color<6)
    Object.assign(s.devices[0],d)
-  }else response=updateBookings(s,x,admin,owner,field)
+  }else{
+   const before=new Map(s.bookings.map(b=>[b.id,b.review]))
+   response=updateBookings(s,x,admin,owner,field)
+   events=s.bookings.filter(b=>!b.canceled&&(
+    b.review==='pending'?!before.has(b.id):before.get(b.id)==='pending'
+   ))
+  }
  }
- const result=await db.prepare('INSERT INTO state VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data,rev=excluded.rev WHERE state.rev=?').bind((row?.rev||0)+1,JSON.stringify(s),row?.rev||0).run()
+ const write=db.prepare('INSERT INTO state VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data,rev=excluded.rev WHERE state.rev=?').bind((row?.rev||0)+1,JSON.stringify(s),row?.rev||0)
+ const result=events.length&&env.mail?env.mail.commit(write,events):await write.run()
  check(result.meta.changes,'排期刚刚发生变更，请刷新重试')
  return error?send(error,403):send(response)
  }catch(e){
