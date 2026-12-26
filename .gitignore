@@ -1,0 +1,9 @@
+data/
+dist/
+node_modules/
+*.db*
+*.sqlite*
+.env*
+*.pem
+*.key
+data-test-*/
