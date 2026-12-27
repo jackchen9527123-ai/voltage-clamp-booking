@@ -100,11 +100,14 @@ function createFeedback(db,file){
   `)
   // The covering index keeps photos out of the frequently refreshed calendar.
   const list=db.prepare('SELECT booking,normal,submitted FROM booking_feedback')
+  // The workbook needs just these fields, never the photo or submission time.
+  const details=db.prepare('SELECT normal,note FROM booking_feedback WHERE booking=?')
   const read=db.prepare('SELECT normal,note,submitted,photo FROM booking_feedback WHERE booking=?')
+  // An empty BLOB represents no attachment in the existing NOT NULL column.
   // Commit only against the booking revision whose ownership and end time were checked.
   const write=db.prepare(`
     INSERT INTO booking_feedback(booking,normal,note,submitted,photo)
-    SELECT ?,?,?,?,? FROM state WHERE id=1 AND rev=?
+    SELECT ?,?,?,?,COALESCE(?,zeroblob(0)) FROM state WHERE id=1 AND rev=?
     ON CONFLICT(booking) DO NOTHING
   `)
   const full='照片存储空间不足，请联系管理员清理空间后重试'
@@ -112,20 +115,24 @@ function createFeedback(db,file){
     summary(){
       return new Map(list.all().map(r=>[r.booking,{normal:!!r.normal,submittedAt:r.submitted}]))
     },
+    details(id){
+      const r=details.get(id)
+      return r&&{normal:!!r.normal,note:r.note}
+    },
     get(id){
       const r=read.get(id)
       return r&&{normal:!!r.normal,note:r.note,submittedAt:r.submitted,photo:r.photo}
     },
     insert(id,normal,note,submittedAt,photo,rev){
       // Reserve 24 MiB for bookings and mail, with overhead for SQLite pages.
-      if(file&&file!==':memory:'){
+      if(photo?.byteLength&&file&&file!==':memory:'){
         const {bavail,bsize}=statfsSync(file)
         if(bavail*bsize < 24*1024*1024+photo.byteLength+64*1024)throw Error(full)
       }
       try{
         return write.run(id,Number(normal),note,submittedAt,photo,rev).changes===1
       }catch(e){
-        if(e.errcode===13)throw Error(full) // SQLITE_FULL
+        if(e.errcode===13)throw Error(photo?full:'存储空间不足，请联系管理员') // SQLITE_FULL
         throw e
       }
     }

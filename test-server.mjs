@@ -140,8 +140,9 @@ async function stop(){
     await done
   }
 }
+const adminKey=crypto.randomUUID()
 async function api(data,key){
-  const res=await fetch(base+'/api',{method:data?'POST':'GET',body:JSON.stringify(data),headers:{Cookie:key?'':cookie,Origin:base,'Content-Type':'application/json',...(key?{'X-Booking-Key':key}:{})}})
+  const res=await fetch(base+'/api',{method:data?'POST':'GET',body:JSON.stringify(data),headers:{Cookie:key?'':cookie,Origin:base,'Content-Type':'application/json',...((key||cookie)?{'X-Booking-Key':key||adminKey}:{})}})
   if(res.headers.has('set-cookie')){
     const c=res.headers.get('set-cookie')
     assert.match(c,/Secure; HttpOnly/)

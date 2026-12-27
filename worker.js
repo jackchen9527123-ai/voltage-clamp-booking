@@ -59,13 +59,32 @@ function publicBookingName(person){
  return String(person??'').replace(/[+＋(（]?\p{Nd}(?:[\s.()（）+＋\p{Pd}]*\p{Nd}){6,}[)）]?/gu,'').trim()||'预约人'
 }
 
+// Legacy rows without an applicant key cannot receive a private report.
+const reportable=(b,now)=>!!b.ownerHash&&publicBooking(b)&&ended(b,now)
+
+// The booking key establishes who may submit a report. A matching phone
+// number also stops a new application, but grants no access to a past report.
+function checkFeedbackGate(bookings,feedback,owner,phone,admin,now){
+ let reports
+ for(const b of bookings){
+  if(!(owner&&owner===b.ownerHash||phone&&phone===b.phone)||!reportable(b,now))continue
+  // A completed status report is sufficient. Its photo is optional.
+  reports??=feedback.summary()
+  if(reports.has(b.id))continue
+  throw Error(admin?'申请人还有使用反馈未补交，补齐后才能预约或批准。':
+   '请先用原申请浏览器打开「我的申请」，补齐所有待反馈记录后再预约。')
+ }
+}
+
 function visibleBookings(bookings,admin,owner,feedback){
+ const now=Date.now()
  let reports
  const visible=[]
- for(const {ownerHash,...booking} of bookings){
+ for(const original of bookings){
+  const {ownerHash,...booking}=original
   const mine=!!owner&&ownerHash===owner
   if(admin||mine){
-   if(ownerHash&&publicBooking(booking)&&ended(booking)&&feedback){
+   if(feedback&&reportable(original,now)){
     reports??=feedback.summary()
     const saved=reports.get(booking.id)
     if(saved)booking.feedback=saved
@@ -106,10 +125,11 @@ function publish(bookings,booking){
  }
 }
 
-function updateBookings(state,x,admin,owner,field){
+function updateBookings(state,x,admin,owner,field,feedback){
  const {bookings}=state
  const {action,id}=x
- const now=new Date(Date.now()+28800000)
+ const timestamp=Date.now()
+ const now=new Date(timestamp+28800000)
  const today=now.toISOString().slice(0,10)
  const minute=now.getUTCHours()*60+now.getUTCMinutes()
  const original=bookings.find(b=>b.id===id)
@@ -121,6 +141,8 @@ function updateBookings(state,x,admin,owner,field){
    original.reason=x.reason==null?'':field('reason',120,false)
   }else{
    checkSlot(state,original,original,today,minute)
+   // An application submitted before a previous slot ended may now be blocked.
+   checkFeedbackGate(bookings,feedback,original.ownerHash,original.phone,true,timestamp)
    publish(bookings,original)
   }
   return {}
@@ -139,6 +161,11 @@ function updateBookings(state,x,admin,owner,field){
  check(!contact.invalid,contact.message)
  const slot={day,start,end,device,...contact,note:field('note',200,false)}
  checkSlot(state,slot,original,today,minute)
+ if(!original){
+  check(owner,'缺少申请标识，请在原浏览器中刷新后再预约')
+  // An administrator may schedule different people on the same computer.
+  checkFeedbackGate(bookings,feedback,admin?null:owner,slot.phone,admin,timestamp)
+ }
  if(!admin)check(!bookings.some(r=>!r.canceled&&r.review==='pending'&&r.device===device&&
    r.day===day&&r.start===start&&r.end===end&&r.person===slot.person),'相同的申请正在等待审批，请勿重复提交')
  const booking=original||{id:bookings.reduce((max,r)=>Math.max(max,r.id),state.originalMaxId||0)+1,review:'pending',ownerHash:owner}
@@ -150,7 +177,7 @@ function updateBookings(state,x,admin,owner,field){
 
 // Export only the requested columns, and evaluate access on this request,
 // independently of the records that may still be rendered in an open tab.
-function exportBookings(bookings,x,admin,owner){
+function exportBookings(bookings,x,admin,owner,feedback){
  const personal=x.scope==='mine'
  check(personal||x.scope==='admin','请选择导出范围')
  if(personal)check(owner,'请在提交申请的浏览器中导出')
@@ -175,7 +202,11 @@ function exportBookings(bookings,x,admin,owner){
   if(filter!=='all'&&kind!==filter)continue
   const status={pending:'待审批',approved:now>=last?'已结束':now>=first?'使用中':'已批准',
    canceled:'已取消',rejected:'已驳回',expired:'已过期'}[kind]
-  rows.push({id,person,phone,day,start,end,status})
+  // Only fetch notes after ownership, interval and status filters have passed.
+  const completed=kind==='approved'&&now>=last
+  const report=completed?feedback.details(id):null
+  const instrumentStatus=report?(report.normal?'正常':'异常'):completed&&b.ownerHash?'待反馈':''
+  rows.push({id,person,phone,day,start,end,status,instrumentStatus,feedbackNote:report?.note||''})
  }
  rows.sort((a,b)=>a.day.localeCompare(b.day)||a.start-b.start||a.id-b.id)
  return {rows}
@@ -226,7 +257,7 @@ export default {async fetch(req,env){
  }
  if(a==='exportBookings'){
   if(x.scope==='admin')check(admin&&(await db.prepare('SELECT rev FROM state WHERE id=1').first())?.rev===row.rev,'请重新登录管理员账号或刷新后再导出')
-  return send(exportBookings(s.bookings,x,admin,owner))
+  return send(exportBookings(s.bookings,x,admin,owner,env.feedback))
  }
  if(a.startsWith('mail')){
   check(env.mail,'邮件功能不可用')
@@ -282,7 +313,7 @@ export default {async fetch(req,env){
    Object.assign(s.devices[0],d)
   }else{
    const before=new Map(s.bookings.map(b=>[b.id,b.review]))
-   response=updateBookings(s,x,admin,owner,field)
+   response=updateBookings(s,x,admin,owner,field,env.feedback)
    events=s.bookings.filter(b=>!b.canceled&&(
     b.review==='pending'?!before.has(b.id):before.get(b.id)==='pending'
    ))

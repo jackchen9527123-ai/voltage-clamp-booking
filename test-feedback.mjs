@@ -50,7 +50,10 @@ try{
   {...approved,id:4,review:'pending'},
   {...approved,id:5,review:'rejected'},
   {...approved,id:6,canceled:true},
-  {...approved,id:7,ownerHash:undefined,start:510,end:540,day:'2032-02-27'}
+  {...approved,id:7,ownerHash:undefined,start:510,end:540,day:'2032-02-27'},
+  {...approved,id:8,start:600,end:630},
+  {...approved,id:9,start:630,end:660},
+  {...approved,id:10,start:660,end:690}
  ]
  env.DB.prepare('INSERT INTO state VALUES(1,1,?)').bind(JSON.stringify({
   devices:[],bookings,sessions:{},fails:0
@@ -77,7 +80,9 @@ try{
  for(const id of [3,4,5,6,7,999,0,'1',null])await owner({...report,id},false)
  for(const invalid of [
   {normal:undefined},{normal:'false'},{normal:0},{note:'  '},{note:'长'.repeat(301)},
-  {photo:undefined},{normal:true,photo:''},{photo:url(Buffer.from('not an image'))},
+  {normal:undefined,photo:undefined},{note:'',photo:''},{note:undefined,photo:null},
+  {photo:false},{photo:0},{photo:{}},{photo:[]},{photo:' '},{photo:'data:image/jpeg;base64,'},
+  {photo:url(jpeg).replace('image/jpeg','image/png')},{photo:url(Buffer.from('not an image'))},
   {photo:url(await image().png().toBuffer())},{photo:url(jpeg.subarray(0,60))},
   {photo:url(await image(1441).jpeg().toBuffer())},{photo:url(Buffer.alloc(320*1024+1))}
  ])await owner({...report,...invalid},false)
@@ -111,12 +116,38 @@ try{
  }
  await owner({...report,id:2,normal:true,note:''})
  assert.equal((await owner(read(2))).normal,true)
+
+ // Missing, empty and null attachments are all explicit no-photo reports.
+ now=Date.parse(day+'T11:30:00+08:00')
+ const withoutPhotos=[
+  {id:8,normal:true},
+  {id:9,normal:false,note:'内部异常：信号不稳',photo:''},
+  {id:10,normal:true,photo:null}
+ ]
+ assert.deepEqual(await due(owner),[8,9,10])
+ for(const fields of withoutPhotos){
+  const {id,normal,note=''}=fields
+  await owner({action:'submitFeedback',...fields})
+  const expected={normal,note,submittedAt:now}
+  assert.deepEqual(env.feedback.summary().get(id),{normal,submittedAt:now})
+  assert.deepEqual(env.feedback.details(id),{normal,note})
+  for(const api of [owner,admin]){
+   assert.deepEqual(await api(read(id)),{...expected,photo:''})
+   assert.deepEqual((await api()).bookings.find(b=>b.id===id).feedback,{normal,submittedAt:now})
+  }
+  await other(read(id),false)
+  await owner({...report,id},false)
+ }
+ assert.deepEqual((await guest()).bookings,publicBefore)
  assert.deepEqual(snapshot(),initial)
 
  env.DB.close()
  env=null
  env=connect(file)
  assert.deepEqual(await due(owner),[])
+ for(const {id,normal,note=''} of withoutPhotos){
+  assert.deepEqual(await owner(read(id)),{normal,note,photo:'',submittedAt:now})
+ }
  now+=8*3600000
  await admin(read(1),false)
  await owner({...report,normal:true,note:''},false)

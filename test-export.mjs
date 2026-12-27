@@ -44,8 +44,8 @@ const sheet=files['xl/worksheets/sheet1.xml']
 assert.match(files['xl/workbook.xml'],/sheet name="预约记录"/)
 assert.doesNotMatch(Object.values(files).join(''),/PRIVATE_|<f[ >]|TargetMode="External"/)
 assert.match(sheet,/state="frozen"/)
-assert.match(sheet,/autoFilter ref="A1:G4"/)
-assert.match(sheet,/申请编号.*预约人.*手机号码.*预约日期.*开始时间.*结束时间.*预约状态/)
+assert.match(sheet,/autoFilter ref="A1:I4"/)
+assert.match(sheet,/申请编号.*预约人.*手机号码.*预约日期.*开始时间.*结束时间.*预约状态.*仪器状态.*情况说明/)
 assert.match(sheet,/#41.*张三.*待审批.*#33.*已批准.*#52.*李𠮷.*已取消/)
 assert.match(sheet,/r="B3" [^>]*t="inlineStr"><is><t [^>]*>=2\+2&amp;&lt;\/t&gt;&lt;f&gt;1&lt;\/f&gt;</)
 assert.match(sheet,/r="C2" [^>]*t="inlineStr"><is><t [^>]*>01234567890</)
@@ -58,5 +58,16 @@ assert.match(files['xl/styles.xml'],/formatCode="yyyy-mm-dd".*formatCode="hh:mm"
 
 const empty=unpack(bookingWorkbook([],'我的申请'))
 assert.match(empty['xl/workbook.xml'],/sheet name="我的申请"/)
-assert.match(empty['xl/worksheets/sheet1.xml'],/autoFilter ref="A1:G1"/)
+assert.match(empty['xl/worksheets/sheet1.xml'],/autoFilter ref="A1:I1"/)
+
+const reported={...row,status:'已结束',instrumentStatus:'异常',feedbackNote:'=1+2<&>\r\n异常\n_x0011_',
+ photo:'PRIVATE_IMAGE',hasPhoto:true,submittedAt:12345678999}
+const exported=unpack(bookingWorkbook([
+ reported,{...row,id:42,instrumentStatus:'待反馈'},{...row,id:43,instrumentStatus:'正常',feedbackNote:'一切正常'}
+],'我的申请'))
+const text=exported['xl/worksheets/sheet1.xml']
+assert.match(text,/r="H2"[^>]*>.*异常.*r="I2"[^>]*t="inlineStr".*>=1\+2&lt;&amp;&gt;\n异常\n_x005F_x0011_</)
+assert.match(text,/#42.*待反馈.*r="I3" [^>]*\/>.*#43.*正常.*一切正常/)
+assert.match(exported['xl/styles.xml'],/wrapText="1"/)
+assert.doesNotMatch(Object.values(exported).join(''),/PRIVATE_|<f[ >]|TargetMode="External"|drawing|image\/jpeg|照片|反馈时间|上传|12345678999/)
 console.log('Booking workbook export passed')

@@ -5,7 +5,7 @@ function bookingWorkbook(rows,title){
  const pkg='http://schemas.openxmlformats.org/package/2006'
  const mime='application/vnd.openxmlformats-officedocument.spreadsheetml'
  const escape=value=>String(value??'')
-  .replace(/[\x00-\x1f\x7f-\x9f\ufffe\uffff]/g,'')
+  .replace(/\r\n?/g,'\n').replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f\ufffe\uffff]/g,'')
   .replace(/_(?=x[\da-f]{4}_)/gi,'_x005F_') // Keep literal Excel escape sequences.
   .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')
 
@@ -19,19 +19,24 @@ function bookingWorkbook(rows,title){
   if(!Number.isFinite(value))throw new Error('预约日期或时间无效')
   return `<c r="${ref}" s="${style}"><v>${value}</v></c>`
  }
- const headings=['申请编号','预约人','手机号码','预约日期','开始时间','结束时间','预约状态']
- const header=headings.map((name,i)=>textCell('ABCDEFG'[i]+'1',1,name)).join('')
- const area='A1:G'+(rows.length+1)
- const widths=[16,20,22,18,15,15,16]
- const body=rows.map(({id,person,phone,day,start,end,status},i)=>{
-  const n=i+2, style=i%2?5:2
-  widths[1]=Math.max(widths[1],Math.min(56,4+person.replace(/[^\x00-\x7f]/gu,'xx').length))
+ const headings=['申请编号','预约人','手机号码','预约日期','开始时间','结束时间','预约状态','仪器状态','情况说明']
+ const header=headings.map((name,i)=>textCell('ABCDEFGHI'[i]+'1',1,name)).join('')
+ const area='A1:I'+(rows.length+1)
+ const widths=[16,20,22,18,15,15,16,16,46]
+ const widthOf=value=>value.replace(/[^\x00-\x7f]/gu,'xx').length
+ const body=rows.map(({id,person,phone,day,start,end,status,instrumentStatus,feedbackNote=''},i)=>{
+  const n=i+2, style=i%2?7:2
+  widths[1]=Math.max(widths[1],Math.min(56,4+widthOf(person)))
+  const lines=feedbackNote.split(/\r\n?|\n/).reduce((sum,line)=>sum+Math.max(1,Math.ceil(widthOf(line)/38)),0)
+  const height=Math.min(408,lines*18+4)
   // ISO date-only strings are UTC. Excel's 1900 date system starts Unix time on day 25569.
   const date=Date.parse(day+'T00:00:00Z')/86400000+25569
-  return `<row r="${n}" ht="22" customHeight="1">`+
+  return `<row r="${n}" ht="${height}" customHeight="1">`+
    textCell('A'+n,style,'#'+id)+textCell('B'+n,style,person)+textCell('C'+n,style,phone)+
    numberCell('D'+n,style+1,date)+numberCell('E'+n,style+2,start/1440)+
-   numberCell('F'+n,style+2,end/1440)+textCell('G'+n,style,status)+'</row>'
+   numberCell('F'+n,style+2,end/1440)+textCell('G'+n,style,status)+
+   textCell('H'+n,instrumentStatus==='异常'?style+3:style,instrumentStatus)+
+   textCell('I'+n,style+4,feedbackNote)+'</row>'
  }).join('')
  const sheet=`<worksheet xmlns="${main}">
   <dimension ref="${area}"/>
@@ -43,17 +48,18 @@ function bookingWorkbook(rows,title){
   <autoFilter ref="${area}"/>
  </worksheet>`
 
- // Styles 0 and 1 are normal and header. Each row fill has text, date and time formats.
- const bands=[0,3].map(fill=>[49,164,165].map(format=>
-  `<xf xfId="0" fontId="0" fillId="${fill}" borderId="0" numFmtId="${format}" applyFill="1" applyAlignment="1" applyNumberFormat="1">
-    <alignment vertical="center" horizontal="center"/>
+ // Each row fill has text, date, time, abnormal status and wrapped note styles.
+ const bands=[0,3].map(fill=>[49,164,165,49,49].map((format,i)=>
+  `<xf xfId="0" fontId="${i===3?2:0}" fillId="${fill}" borderId="0" numFmtId="${format}" applyFont="1" applyFill="1" applyAlignment="1" applyNumberFormat="1">
+    <alignment vertical="center" horizontal="${i===4?'left':'center'}" wrapText="${i===4?1:0}"/>
    </xf>`
  ).join('')).join('')
  const styles=`<styleSheet xmlns="${main}">
   <numFmts count="2"><numFmt numFmtId="164" formatCode="yyyy-mm-dd"/><numFmt numFmtId="165" formatCode="hh:mm"/></numFmts>
-  <fonts count="2">
+  <fonts count="3">
    <font><sz val="11"/><color rgb="FF1E3550"/><name val="Arial"/></font>
    <font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Arial"/></font>
+   <font><b/><sz val="11"/><color rgb="FFBD2723"/><name val="Arial"/></font>
   </fonts>
   <fills count="4">
    <fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>
@@ -62,7 +68,7 @@ function bookingWorkbook(rows,title){
   </fills>
   <borders count="2"><border/><border><right style="thin"><color rgb="FFFFFFFF"/></right></border></borders>
   <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-  <cellXfs count="8">
+  <cellXfs count="12">
    <xf xfId="0" numFmtId="0" fontId="0" fillId="0" borderId="0"/>
    <xf xfId="0" numFmtId="0" fontId="1" fillId="2" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">
     <alignment vertical="center" horizontal="center"/>

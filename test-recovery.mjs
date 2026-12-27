@@ -13,10 +13,11 @@ env.sender={
  prepare:()=>({status:()=>({ready:true}),send:async m=>send({...m,candidate:true}),save:()=>saves++})
 }
 function client(){
+ const key=crypto.randomUUID()
  let cookie=''
  return async payload=>{
   const request=new Request('https://booking.example.invalid/api',{
-   headers:{Cookie:cookie,'Content-Type':'application/json'},method:payload?'POST':'GET',
+   headers:{Cookie:cookie,'Content-Type':'application/json','X-Booking-Key':key},method:payload?'POST':'GET',
    body:JSON.stringify(payload)
   })
   const res=await app.fetch(request,env)

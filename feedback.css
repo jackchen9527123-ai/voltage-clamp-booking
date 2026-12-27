@@ -20,15 +20,16 @@
 .feedback-preview{margin-top:9px;position:relative}
 .feedback-preview img,.feedback-zoom span{display:block;width:100%;max-height:180px;object-fit:contain;background:var(--soft);border-radius:12px}
 .feedback-preview button{width:32px;height:32px;padding:6px;position:absolute;right:7px;top:7px;background:#141721bb;color:white;border-radius:50%}
+.feedback-invalid{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:13px;color:#b72a22}
+.feedback-invalid button{flex:none;background:var(--tint);min-height:40px}
 .feedback-message:not(:empty){font-size:13px;color:var(--action);margin-top:7px}
 .feedback-form>small{display:block;margin-top:10px;color:#62626d;line-height:1.55}
 .feedback-view{margin-top:16px}
 .feedback-result{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px}
 .feedback-text{white-space:pre-wrap}
 .feedback-zoom{width:100%;display:block;padding:0;color:var(--action);font-size:14px}
-.feedback-zoom span{max-height:52dvh;overflow:auto;overscroll-behavior:contain}
+.feedback-zoom span{max-height:52dvh;cursor:zoom-in}
 .feedback-photo{display:block;object-fit:contain;width:100%;max-height:52dvh}
-.feedback-zoom[aria-pressed=true] img{width:auto;min-width:170%;max-height:none}
 .feedback-zoom b{display:inline-block;margin-top:10px}
 @media(max-width:385px){
  .feedback-summary{padding:11px;gap:7px}
@@ -56,4 +57,27 @@
  .feedback-form fieldset{margin-top:12px}
  .feedback-note{margin:12px 0}
  .feedback-form+div+footer{margin-top:14px}
+}
+
+/* Keep native dialog focus and Escape handling while the report is tucked away. */
+dialog:has(>.feedback-viewer){inset:0;margin:0;padding:0;width:100%;height:100%;height:100dvh;max-height:none;max-width:none;border-radius:0;overflow:hidden;background:#101114;color:#fff}
+dialog:has(>.feedback-viewer)::before{display:none}
+.feedback-viewer{height:100%;display:grid;grid-template-rows:auto minmax(0,1fr) auto auto;gap:12px;user-select:none;-webkit-user-select:none;padding:max(8px,env(safe-area-inset-top)) env(safe-area-inset-right) max(16px,env(safe-area-inset-bottom)) env(safe-area-inset-left)}
+.photo-head{display:flex;align-items:center;justify-content:space-between;padding:0 16px 0 20px}
+.photo-head h2{font-size:17px}
+.feedback-viewer button{border-radius:50%;height:44px;width:44px;padding:0}
+.photo-close{background:#2a2b30}
+.photo-stage{overflow:hidden;position:relative;cursor:grab;touch-action:none;overscroll-behavior:contain;-webkit-touch-callout:none}
+.photo-stage:active{cursor:grabbing}
+.photo-stage img{position:absolute;top:50%;left:50%;pointer-events:none;transform:translate(-50%,-50%);will-change:transform}
+.photo-controls{justify-self:center;display:flex;align-items:center;padding:3px;border-radius:26px;background:#292a30}
+.photo-in,.photo-out{font-size:26px;line-height:1}
+.photo-scale{font-size:15px;font-variant-numeric:tabular-nums;text-align:center;width:56px}
+.photo-controls .photo-reset{width:76px;border-radius:22px;background:#3c3e46;font-weight:550;margin-left:4px}
+.photo-controls button:disabled{opacity:.35}
+.photo-hint{text-align:center;color:#c1c2c9;font-size:13px;padding-inline:8px}
+.feedback-viewer :focus-visible{outline:2px solid #67b1ff;outline-offset:-2px}
+@media(max-height:450px){
+ .feedback-viewer{gap:5px;padding-block:max(4px,env(safe-area-inset-top)) max(6px,env(safe-area-inset-bottom))}
+ .photo-hint{display:none}
 }

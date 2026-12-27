@@ -49,7 +49,7 @@ export async function handleFeedback(env,x,booking,rev,owner,admin){
  if(read){
   const entry=env.feedback.get(booking.id)
   if(!entry)throw Error('尚未提交使用反馈')
-  return {...entry,photo:prefix+Buffer.from(entry.photo).toString('base64')}
+  return {...entry,photo:entry.photo.byteLength?prefix+Buffer.from(entry.photo).toString('base64'):''}
  }
  if(typeof x.normal!=='boolean')throw Error('请选择仪器是否正常')
  const note=x.note===undefined?'':x.note
@@ -57,7 +57,7 @@ export async function handleFeedback(env,x,booking,rev,owner,admin){
  if(!x.normal&&!note.trim())throw Error('请填写仪器异常说明')
  const duplicate='该预约已提交反馈，请刷新查看'
  if(env.feedback.summary().has(booking.id))throw Error(duplicate)
- const photo=await encode(x.photo)
+ const photo=x.photo==null||x.photo===''?null:await encode(x.photo)
  // Ownership, the approval and end time were checked against this exact
  // revision. Prevent concurrent changes or a second report from overwriting it.
  if(!env.feedback.insert(booking.id,x.normal,note.trim(),Date.now(),photo,rev))

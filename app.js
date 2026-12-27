@@ -108,6 +108,11 @@ async function post(data,msg,done){
   if(dlg.open&&error)error.textContent=e.message
   else toast(e.message)
   await refresh()
+  // The previous session may have ended while the booking form was open.
+  if(data.action==='book'&&!data.id&&!state.admin&&dlg.open&&error?.isConnected){
+   const due=dueFeedback()
+   if(due.length)error.innerHTML=esc(e.message)+btn('feedbackForm('+due[0].id+')','补交反馈','link')
+  }
  }finally{
   saving=false
   controls.forEach(el=>el.disabled=false)
@@ -134,24 +139,32 @@ function move(n){
  if(mode===2)return shiftMonth(n)
  choose(add(date,n*(mode===1?7:1)))
 }
+function dueFeedback(){
+ return state.bookings.filter(b=>b.mine&&b.feedbackDue).sort((a,b)=>b.day.localeCompare(a.day)||b.end-a.end)
+}
+function bookingButton(disabled=false){
+ const blocked=!state.admin&&dueFeedback().length>0
+ const label=blocked?'先补交反馈':state.admin?'新建预约':'申请预约'
+ return btn('book()',icon(blocked?'list':'plus')+label,'primary',disabled&&!blocked?'disabled':'aria-haspopup="dialog"')
+}
 function feedbackPrompt(due){
  if(tab>1||!due.length)return ''
  const b=due[0]
  return '<section class="feedback-prompt" aria-label="使用反馈提醒"><div><b>有 '+due.length+' 条使用反馈待提交</b>'+
-  '<small>'+esc(b.day)+' · '+times(b)+'</small></div>'+
+  '<small>'+esc(b.day)+' · '+times(b)+'</small><small>补齐反馈后才能再次预约。</small></div>'+
   btn('feedbackForm('+b.id+')','填写反馈','primary','aria-haspopup="dialog"')+'</section>'
 }
 function draw(){
  const titles=['仪器预约','我的申请','预约记录','申请审批']
  const count=state.bookings.filter(pending).length
- const due=state.bookings.filter(b=>b.mine&&b.feedbackDue).sort((a,b)=>b.day.localeCompare(a.day)||b.end-a.end)
+ const due=dueFeedback()
  $('nav').innerHTML=titles.slice(0,state.admin?4:3).map((t,i)=>btn('go('+i+')',
   icon(['calendar','list','history','review'][i])+t+(i===3&&count?'<em>'+count+'</em>':i===1&&due.length?'<em aria-label="'+due.length+' 条待反馈">'+due.length+'</em>':''),i===tab?'on':'',i===tab?'aria-current="page"':'')).join('')
  $('#help').innerHTML=icon('help')
  $('#admin').innerHTML=icon('user')+(state.admin?'管理员':'管理员登录')
  const title=['预约日历',...titles.slice(1)][tab]
  const switcher='<div class="switch">'+['日','周','月'].map((t,i)=>btn("choose(date,"+i+")",t,mode===i?'selected':'','aria-pressed="'+(i===mode)+'"')).join('')+'</div>'
- const action=tab===3?btn('refresh()',icon('refresh')+'刷新','link'):btn('book()',icon('plus')+(state.admin?'新建预约':'申请预约'),'primary')
+ const action=tab===3?btn('refresh()',icon('refresh')+'刷新','link'):bookingButton()
  const exportScope=tab===1?'mine':state.admin&&(tab===2||tab===3)?'admin':''
  const exportButton=exportScope?btn("exportPanel('"+exportScope+"')",icon('download')+'导出','link export-open','aria-haspopup="dialog"'):''
  const focused=$('#query')&&document.activeElement===$('#query')
@@ -167,7 +180,7 @@ function instrument(){
  return '<section class="summary">'+$('#instrument').innerHTML+'<div><div class="availability '+(d.active?'':'paused')+'">'+(d.active?'开放预约':'暂停预约')+'</div><h2>'+esc(d.name)+'</h2>'+(d.model?'<small>'+esc(d.model)+'</small>':'')+'<div class="hours">'+icon('clock')+'08:00 – 22:00</div></div>'+(state.admin?btn('equipment()',icon('edit'),'edit','aria-label="仪器设置"'):'')+'</section>'
 }
 function guide(){
- return '<div class="guide"><b>'+icon('info')+'预约须知</b><p>每格 30 分钟，按北京时间显示。点击首尾两格，选择连续时段。</p><p>'+(state.admin?'管理员新建预约直接生效。':'获批后生效，进度见「我的申请」。')+'</p><p>使用结束后，请在「我的申请」填写仪器状态并上传照片。</p></div>'
+ return '<div class="guide"><b>'+icon('info')+'预约须知</b><p>每格 30 分钟，按北京时间显示。点击首尾两格，选择连续时段。</p><p>'+(state.admin?'管理员新建预约直接生效。':'获批后生效，进度见「我的申请」。')+'</p><p>使用结束后，请在「我的申请」填写仪器状态，提交反馈后即可再次预约。照片选填。</p></div>'
 }
 function mini(){
  const first=monday(month)
@@ -241,7 +254,7 @@ function selection(){
  let line=device().active?'请选择预约时段':'仪器暂停预约'
  if(past(date,1290))line='当天已无可选时段'
  if(range)line='<b>'+times(range)+'</b><small>共 '+duration(range.start,range.end)+'</small>'+btn('range=null;paintSelection()','清空','link')
- return '<div>'+(range?line:'<span>'+line+'</span><small class="slot-tip">每格 30 分钟，点击首尾可连选</small>')+'</div>'+btn('book()',icon('plus')+(state.admin?'新建预约':'申请预约'),'primary',device().active?'':'disabled')
+ return '<div>'+(range?line:'<span>'+line+'</span><small class="slot-tip">每格 30 分钟，点击首尾可连选</small>')+'</div>'+bookingButton(!device().active)
 }
 function modal(title,html,submit,save='确认'){
  dlg.innerHTML='<form><div class="bar"><h2 id="dialog-title">'+title+'</h2>'+btn('dlg.close()',icon('close'),'close','aria-label="关闭"')+'</div>'+html+
@@ -256,6 +269,10 @@ function field(label,key,val='',type='text',extra='required maxlength="128"'){
 }
 function options(a,v){return a.map(([key,label])=>'<option value="'+key+'" '+(key==v?'selected':'')+'>'+esc(label)+'</option>').join('')}
 function book(b){
+ if(!b&&!state.admin){
+  const due=dueFeedback()
+  if(due.length)return feedbackForm(due[0].id)
+ }
  if(!device().active)return toast('仪器已暂停预约')
  let day=b?.day||date,start=b?.start??range?.start,end=b?.end??range?.end
  if(start==null){
@@ -278,7 +295,7 @@ function book(b){
   field('真实姓名','person',b?.person,'text','required maxlength="48" placeholder="请输入预约人真实姓名" autocomplete="name" aria-describedby="contactHint"')+
   field(legacy?'手机号码（原预约可不填）':'手机号码','phone',b?.phone,'tel',
    (legacy?'':'required ')+'maxlength="32" inputmode="tel" autocomplete="tel" placeholder="请输入预约人手机号码" aria-describedby="contactHint"')+
-  '<p class="hint contact-hint" id="contactHint">预约获批后，所有访客都能看到完整姓名，并可点击查看手机号。号码仅供协调预约使用。使用结束后请在「我的申请」填写反馈并上传仪器照片。</p>'+
+  '<p class="hint contact-hint" id="contactHint">预约获批后，所有访客都能看到完整姓名，并可点击查看手机号。号码仅供协调预约使用。再次预约前，须在「我的申请」补齐已结束预约的使用反馈，照片选填。</p>'+
   field('备注（选填）','note',b?.note,'text','maxlength="200" placeholder="填写实验用途或其他说明"')+
   '<p class="hint">'+(state.admin?'管理员提交后直接生效，同时段的待审批申请将自动驳回。':'管理员批准后生效。'+(state.mail?.ready?(state.mail.applicant?'审批结果将通知 '+esc(maskAddress(state.mail.applicant))+'。':'可在「我的申请」绑定邮箱，接收审批结果。'):'请在本浏览器的「我的申请」查看进度。'))+'</p>',
   x=>{
@@ -326,7 +343,7 @@ function exportPanel(scope){
   '<div class="export-presets">'+[['last','上月'],['month','本月'],['all','全部日期']].map(([k,t])=>btn("exportPeriod('"+k+"')",t,'link')).join('')+'</div>'+
   group('开始','from','begin')+group('结束','to','finish')+
   '<label>预约状态<select name="filter">'+options(choices,mine?'all':'approved')+'</select></label>'+
-  '<p class="hint">按北京时间筛选。与所选区间有重叠的预约会完整列出，包含预约人、手机号、日期、起止时间、编号和状态。旧记录未填写的手机号留空。</p>',
+  '<p class="hint">按北京时间筛选。与所选区间有重叠的预约会完整列出，包含预约人、手机号、日期、起止时间、编号、预约状态、仪器状态和情况说明。</p>',
   x=>downloadBookings(scope,title,x),'导出 Excel')
  dlg.querySelector('form').dataset.scope=scope
  exportPeriod(mine?'all':'month')
@@ -386,7 +403,7 @@ function records(){
  const choices=tab===2?['全部','已批准','使用中','已结束']:['全部','待审批','已批准','已驳回','已过期','已取消']
  if(tab===1||state.admin)choices.push('待反馈','已反馈','仪器异常')
  const caption=['待反馈','已反馈','仪器异常'].includes(filter)&&tab!==1?'打开记录详情可查看已提交的反馈和照片。仅原申请人能提交反馈。':
-  tab===1?'使用结束后，请选择仪器状态并上传照片。请保留本浏览器的网站数据，以便查看申请和填写反馈。':tab===3?'请在开始时间前处理申请。批准后，相同时段的其他申请会自动驳回。':'日历和预约记录只展示已获批准的预约。'
+  tab===1?'请用原申请浏览器补齐反馈后再预约。请保留本浏览器的网站数据。':tab===3?'请在开始时间前处理申请。批准后，相同时段的其他申请会自动驳回。':'日历和预约记录只展示已获批准的预约。'
  return (tab===1||tab===3?mailBanner():'')+'<section class="records"><div class="controls"><div class="search">'+icon('search')+'<input type="search" id="query" value="'+esc(query)+'" oninput="query=this.value;list()" placeholder="姓名、日期或 #编号"></div><select aria-label="筛选状态" onchange="filter=this.value;draw()">'+options(choices.map(v=>[v,v==='全部'?'全部状态':v]),filter)+'</select></div>'+feedbackFilters()+'<p class="caption">'+caption+'</p><div id="list"></div></section>'
 }
 function badge(b){
@@ -454,7 +471,7 @@ function detail(id){
   actions=btn('feedbackView('+id+')','查看使用反馈','primary','aria-haspopup="dialog"')
  }else if(privateView&&b.feedbackDue){
   if(b.mine){
-   extra='<p class="hint feedback-explain">本次预约已结束，请填写仪器状态并上传一张使用后的照片。</p>'
+   extra='<p class="hint feedback-explain">本次预约已结束，请填写仪器状态。照片选填，所有反馈补齐后即可再次预约。</p>'
    actions=btn('feedbackForm('+id+')','填写使用反馈','primary','aria-haspopup="dialog"')
   }else extra='<p class="hint feedback-explain">本次预约已结束，等待申请人提交使用反馈。</p>'
  }
@@ -752,7 +769,7 @@ function mailRoute(){
  else if(/^unsubscribe=[0-9a-f-]{36}$/i.test(route))removeEmail(route.slice('unsubscribe='.length))
 }
 function help(){
- modal('预约帮助','<p>开放时段为北京时间 08:00 至 22:00。点击第一格和最后一格，即可选择连续时段。也可在申请表中调整时间。</p><p>新预约请填写真实姓名和手机号码。预约获批后，所有访客都能看到完整姓名。在日历或预约记录中打开详情，点击「查看手机号」即可联系预约人。请仅用于协调预约。请使用个人设备提交申请。</p><p>到达预约结束时间后，在「我的申请」选择待反馈记录，填写仪器状态并上传一张使用后照片。如有异常，请说明情况。反馈和照片仅申请人及管理员可以查看。</p><p>个人申请获批后才会出现在日历上。管理员批准一份申请后，系统会驳回同时段的其他申请。开始前未获批准的申请会过期。</p><p>在提交申请的浏览器中打开「我的申请」，可查看进度或按时间段导出 Excel。清除网站数据会丢失查询凭据。公共电脑上请勿填写敏感信息。</p><p>如需取消或修改，请联系管理员。管理员登录后可审批申请、设置仪器、修改密码，或在「预约记录」导出指定时间段的记录。</p><p>申请人可在「我的申请」绑定邮箱，接收审批结果，也可随时解除绑定。</p><p>管理员可在「邮件通知」绑定邮箱并查看邮件额度。暂停新申请提醒后，仍可用此邮箱找回密码。更换管理员邮箱或发件配置时，需先通过原邮箱验证。</p><p>忘记管理员密码时，请在登录页选择「忘记密码？」并用已绑定的管理员邮箱接收验证码。未绑定或无法收件，请联系站点维护者。</p>')
+ modal('预约帮助','<p>开放时段为北京时间 08:00 至 22:00。点击第一格和最后一格，即可选择连续时段。也可在申请表中调整时间。</p><p>新预约请填写真实姓名和手机号码。预约获批后，所有访客都能看到完整姓名。在日历或预约记录中打开详情，点击「查看手机号」即可联系预约人。请仅用于协调预约。请使用个人设备提交申请。</p><p>到达预约结束时间后，在「我的申请」选择待反馈记录，填写仪器状态。如有异常，请说明情况。照片选填。补齐所有待反馈记录后即可再次预约。请使用原申请浏览器补交。反馈和照片仅申请人及管理员可以查看，点击照片可双指或滚轮缩放。</p><p>个人申请获批后才会出现在日历上。管理员批准一份申请后，系统会驳回同时段的其他申请。开始前未获批准的申请会过期。</p><p>在提交申请的浏览器中打开「我的申请」，可查看进度或按时间段导出 Excel。导出包含仪器状态和情况说明。清除网站数据会丢失查询凭据。公共电脑上请勿填写敏感信息。</p><p>如需取消或修改，请联系管理员。管理员登录后可审批申请、设置仪器、修改密码，或在「预约记录」导出指定时间段的记录。</p><p>申请人可在「我的申请」绑定邮箱，接收审批结果，也可随时解除绑定。</p><p>管理员可在「邮件通知」绑定邮箱并查看邮件额度。暂停新申请提醒后，仍可用此邮箱找回密码。更换管理员邮箱或发件配置时，需先通过原邮箱验证。</p><p>忘记管理员密码时，请在登录页选择「忘记密码？」并用已绑定的管理员邮箱接收验证码。未绑定或无法收件，请联系站点维护者。</p>')
 }
 dlg.addEventListener('cancel',e=>{if(saving)e.preventDefault()})
 dlg.addEventListener('close',()=>{if(!dlg.open)dlg.replaceChildren()})
