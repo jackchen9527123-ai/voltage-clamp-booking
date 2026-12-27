@@ -1,6 +1,7 @@
 import {createCipheriv,createDecipheriv,randomBytes} from 'node:crypto'
 import {existsSync,readFileSync,renameSync,writeFileSync} from 'node:fs'
 import {join} from 'node:path'
+import {beijingDay} from './quota.mjs'
 
 // Only expose fixed, local setup hints to the UI, never a provider response.
 export class MailSetupError extends Error {}
@@ -43,14 +44,50 @@ export function createSender(folder,settings=process.env,request=fetch){
  // EmailJS permits one request per second. Verification and scheduled mail
  // share one queue, including during credential changes.
  let tail=Promise.resolve(),nextSlot=0
- async function deliver(credentials,letter,stillBound){
-  if(!credentials)throw new MailSetupError('请先配置 EmailJS')
-  if(!validAddress(letter.to))throw new MailSetupError('收件邮箱格式不正确')
+ function queue(operation){
   const job=tail.then(async()=>{
    const wait=nextSlot-Date.now()
    if(wait>0)await new Promise(resolve=>setTimeout(resolve,wait))
-   if(stillBound&&!stillBound())return
    nextSlot=Date.now()+1100
+   return operation()
+  })
+  tail=job.catch(()=>{})
+  return job
+ }
+ // EmailJS only exposes recent history. Never persist or return its contents,
+ // query URL, credentials, recipient addresses or OTP template parameters.
+ async function history(){
+  const account=config
+  if(!account)throw new MailSetupError('请先配置 EmailJS')
+  const days=new Map(),seen=new Set()
+  try{
+   for(let page=1;page<=6;page++){
+    const last=await queue(async()=>{
+     if(config!==account)throw Error()
+     const url=new URL('https://api.emailjs.com/api/v1.1/history')
+     url.search=new URLSearchParams({user_id:account.publicKey,accessToken:account.privateKey,page:String(page),count:'50'})
+     const res=await request(url.href,{method:'GET',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(8000)})
+     if(res.status!==200)throw Error()
+     const data=await res.json()
+     if(!Array.isArray(data.rows)||typeof data.is_last_page!=='boolean')throw Error()
+     for(const row of data.rows){
+      if(row.result!==1||!row.id||seen.has(row.id))continue
+      const day=beijingDay(Date.parse(row.created_at))
+      days.set(day,(days.get(day)||0)+1)
+      seen.add(row.id)
+     }
+     return data.is_last_page
+    })
+    if(last&&account===config)return days
+   }
+  }catch{}
+  throw new MailSetupError('无法同步 EmailJS 近期记录，已保留本站统计，请稍后再试')
+ }
+ async function deliver(credentials,letter,stillBound){
+  if(!credentials)throw new MailSetupError('请先配置 EmailJS')
+  if(!validAddress(letter.to))throw new MailSetupError('收件邮箱格式不正确')
+  return queue(async()=>{
+   if(stillBound&&!stillBound())return false
    const body={
     service_id:credentials.serviceId,template_id:credentials.templateId,
     user_id:credentials.publicKey,accessToken:credentials.privateKey,
@@ -68,10 +105,9 @@ export function createSender(folder,settings=process.env,request=fetch){
    if([400,404,422].includes(response.status))throw new MailSetupError('请核对服务和模板 ID、公钥及模板中的收件人变量 {{to_email}}')
    if(response.status!==200||(await response.text()).trim()!=='OK')throw new MailSetupError('EmailJS 未确认发送，请检查发件邮箱授权和剩余额度')
   })
-  tail=job.catch(()=>{})
-  return job
  }
  return {
+  history,
   status:()=>({ready:!!config,configurable:!!master&&!external}),
   prepare(input){
    if(!master||external)throw new MailSetupError('发件配置由服务器管理')

@@ -1,6 +1,7 @@
 const $ = q => document.querySelector(q)
 const dlg=$('dialog'), main=$('main')
 const paths = {
+ download:'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',
  mail:'M4 4h16q2 0 2 2v12q0 2-2 2H4q-2 0-2-2V6q0-2 2-2M3 6l9 7 9-7',
  calendar:'M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2M7 3v4m10-4v4M3 10h18M7 14h1m4 0h1m4 0h.2M7 17h1m4 0h1',
  list:'M8 5H5v16h14V5h-3M9 3h6v4H9zM9 12h6m-6 4h5',
@@ -57,7 +58,7 @@ function toast(msg){
  $('output').hidden=false
  timer=setTimeout(()=>$('output').hidden=true,3300)
 }
-async function refresh(force=true){
+async function refresh(force=true,error=null){
  const request=++requestId
  try{
   const r=await fetch('/api',{headers,cache:'no-store'})
@@ -67,12 +68,18 @@ async function refresh(force=true){
   const same=JSON.stringify(state)===JSON.stringify(next)
   state=next
   if(!state.admin&&tab===3){tab=0;filter='全部'}
+  if(!same&&dlg.open&&$('#mailQuota')){
+   if(!state.admin)dlg.close()
+   else if(!state.mail?.quota)$('#mailQuota').remove()
+   else $('#quotaStats').innerHTML=quotaStats(state.mail.quota)
+  }
   if(range&&(!device().active||past(date,range.start)||occupied(date,range.start,range.end)))range=null
   if(force||!same||lastMinute!==minute())draw()
   lastMinute=minute()
  }catch{
   if(!state)main.innerHTML='<p class="loading">暂时无法加载排期 '+btn('refresh()','重试','link')+'</p>'
-  toast('连接失败，请刷新后重试')
+  if(error?.isConnected)error.textContent='连接失败，请刷新后重试'
+  else toast('连接失败，请刷新后重试')
  }
 }
 async function requestAction(data){
@@ -136,10 +143,12 @@ function draw(){
  const title=['预约日历',...titles.slice(1)][tab]
  const switcher='<div class="switch">'+['日','周','月'].map((t,i)=>btn("choose(date,"+i+")",t,mode===i?'selected':'','aria-pressed="'+(i===mode)+'"')).join('')+'</div>'
  const action=tab===3?btn('refresh()',icon('refresh')+'刷新','link'):btn('book()',icon('plus')+(state.admin?'新建预约':'申请预约'),'primary')
+ const exportScope=tab===1?'mine':state.admin&&(tab===2||tab===3)?'admin':''
+ const exportButton=exportScope?btn("exportPanel('"+exportScope+"')",icon('download')+'导出','link export-open','aria-haspopup="dialog"'):''
  const focused=$('#query')&&document.activeElement===$('#query')
  const cursor=focused?$('#query').selectionStart:null
  main.innerHTML=(state.usingDefault?'<div class="reminder">请尽快修改默认管理员密码。'+btn("account('password')",'修改密码','link')+'</div>':'')+
-  '<div class="title"><h1>'+title+'</h1>'+(!tab?switcher:action)+'</div>'+
+  '<div class="title"><h1>'+title+'</h1>'+(!tab?switcher:'<div class="page-actions">'+exportButton+action+'</div>')+'</div>'+
   (tab===0?'<div class="layout"><aside>'+instrument()+mini()+guide()+'</aside><section class="schedule">'+calendar()+'</section></div>':records())
  if(tab!==0)list()
  if(focused&&$('#query')){$('#query').focus({preventScroll:true});$('#query').setSelectionRange(cursor,cursor)}
@@ -175,7 +184,7 @@ function calendar(){
   return bar+'<div class="week">'+seq(7,i=>{
    const s=add(start,i),rows=state.bookings.filter(b=>approved(b)&&b.day===s).sort((a,b)=>a.start-b.start)
    return '<div class="weekrow">'+btn("choose('"+s+"',0)",'<small>周'+week[i]+'</small><b>'+ +s.slice(8)+'</b>',s===today()?'today':'')+
-    '<div>'+(rows.length?rows.map(b=>btn('detail('+b.id+')',esc(b.person)+'　'+times(b),'event')).join(''):'<small>暂无预约</small>')+'</div>'+
+    '<div>'+(rows.length?rows.map(b=>btn('detail('+b.id+')',times(b)+slotPerson(b),'event','title="'+esc(b.person)+' · 查看预约"')).join(''):'<small>暂无预约</small>')+'</div>'+
     btn("choose('"+s+"',0)",'查看'+icon('right'),'link')+'</div>'
   })+'</div>'
  }
@@ -188,13 +197,16 @@ function calendar(){
   '<div class="group"><h3 class="'+k+'">'+icon(k)+name+'</h3><div class="slots">'+seq(n,i=>slot(base+i*30))+'</div></div>').join('')+
   '<div class="selection">'+selection()+'</div>'
 }
+function slotPerson(b){
+ return b?'<small class="slot-person">'+esc(b.person)+'</small>':''
+}
 function slot(m){
  const b=occupied(date,m,m+30),disabled=past(date,m)||!device().active
  const selected=range&&m>=range.start&&m<range.end
  const label=time(m)+' – '+time(m+30)
- return btn(b?'detail('+b.id+')':'pick('+m+')',time(m)+'<span> – '+time(m+30)+'</span>',
+ return btn(b?'detail('+b.id+')':'pick('+m+')',time(m)+'<span> – '+time(m+30)+'</span>'+slotPerson(b),
   b?'taken':disabled?'unavailable':selected?'picked':'free',
-  'data-slot="'+m+'" aria-label="'+label+(b?' 已预约':'')+'" '+(b?'title="'+esc(b.person)+' · 查看预约"':disabled?'disabled':'aria-pressed="'+!!selected+'"'))
+  'data-slot="'+m+'" aria-label="'+label+(b?' 已预约，'+esc(b.person):'')+'" '+(b?'title="'+esc(b.person)+' · 查看预约"':disabled?'disabled':'aria-pressed="'+!!selected+'"'))
 }
 function pick(m){
  if(past(date,m)||!device().active||occupied(date,m,m+30))return refresh()
@@ -280,6 +292,68 @@ function book(b){
    })
   },b?'保存修改':state.admin?'确认预约':'提交申请')
 }
+function exportPeriod(which){
+ const form=dlg.querySelector('form')
+ const mine=form.dataset.scope==='mine'
+ const dates=state.bookings.filter(b=>!mine||b.mine).map(b=>b.day).sort()
+ const now=today()
+ const monthStart=now.slice(0,7)+'-01'
+ const start=which==='all'?dates[0]||now:which==='last'?add(monthStart,-1).slice(0,7)+'-01':monthStart
+ form.elements.from.value=start
+ form.elements.to.value=which==='all'?dates.at(-1)||now:add(add(start,32).slice(0,7)+'-01',-1)
+ form.elements.begin.value='00:00'
+ form.elements.finish.value='23:59'
+}
+function exportPanel(scope){
+ const mine=scope==='mine'
+ if(!mine&&!state.admin)return account()
+ const title=mine?'我的申请':'预约记录'
+ const choices=[['all','全部状态'],['approved','已批准（含使用中、已结束）'],['pending','待审批'],['rejected','已驳回'],['expired','已过期'],['canceled','已取消']]
+ const group=(label,day,time)=>'<div class="pair export-dates">'+
+  field(label+'日期',day,'','date','required min="1900-01-01" max="9999-12-31"')+
+  field(label+'时间',time,'','time','required')+'</div>'
+ modal(mine?'导出我的申请':'导出预约记录',
+  '<p class="hint">'+(mine?'仅导出本浏览器提交的申请。':'可导出所有预约人的记录，文件含个人信息，请妥善保管。')+'</p>'+
+  '<div class="export-presets">'+[['last','上月'],['month','本月'],['all','全部日期']].map(([k,t])=>btn("exportPeriod('"+k+"')",t,'link')).join('')+'</div>'+
+  group('开始','from','begin')+group('结束','to','finish')+
+  '<label>预约状态<select name="filter">'+options(choices,mine?'all':'approved')+'</select></label>'+
+  '<p class="hint">按北京时间筛选。与所选区间有重叠的预约会完整列出，包含预约人、手机号、日期、起止时间、编号和状态。旧记录未填写的手机号留空。</p>',
+  x=>downloadBookings(scope,title,x),'导出 Excel')
+ dlg.querySelector('form').dataset.scope=scope
+ exportPeriod(mine?'all':'month')
+}
+async function downloadBookings(scope,title,selection){
+ if(saving)return
+ const err=$('#error')
+ if(selection.from+'T'+selection.begin>=selection.to+'T'+selection.finish){
+  err.textContent='结束时间必须晚于开始时间'
+  return
+ }
+ saving=true
+ err.textContent=''
+ const controls=Array.from(dlg.querySelectorAll('button,input,select'))
+ controls.forEach(el=>el.disabled=true)
+ try{
+  const {rows}=await requestAction({...selection,action:'exportBookings',scope})
+  if(!rows.length){err.textContent='此范围内没有符合条件的记录，请调整日期或状态';return}
+  const blob=new Blob([bookingWorkbook(rows,title)],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})
+  const link=document.createElement('a')
+  link.href=URL.createObjectURL(blob)
+  link.download='电压钳-'+title+'-'+selection.from+'至'+selection.to+'.xlsx'
+  document.body.append(link)
+  link.click()
+  link.remove()
+  setTimeout(()=>URL.revokeObjectURL(link.href),60000)
+  dlg.close()
+  toast('已生成 Excel，共 '+rows.length+' 条记录')
+ }catch(e){
+  err.textContent=/[\u4e00-\u9fa5]/.test(e.message)?e.message:'生成文件失败，请重试'
+ }finally{
+  saving=false
+  controls.forEach(el=>el.disabled=false)
+ }
+}
+
 function records(){
  const choices=tab===2?['全部','已批准','使用中','已结束']:['全部','待审批','已批准','已驳回','已过期','已取消']
  const caption=tab===1?'这里显示本浏览器提交的申请，清除浏览器数据后将无法在此查看。':tab===3?'请在开始时间前处理申请。批准后，相同时段的其他申请会自动驳回。':'日历和预约记录只展示已获批准的预约。'
@@ -338,6 +412,7 @@ function equipment(){
 function account(action='login',onLogin){
  if(state.admin&&action==='login'){
   return modal('管理员',btn('dlg.close();go(3)',icon('review')+'申请审批'+icon('right'),'menu')+
+   btn("exportPanel('admin')",icon('download')+'导出预约记录'+icon('right'),'menu')+
    btn("mailPanel('admin')",icon('mail')+'邮件通知'+icon('right'),'menu')+
    btn('equipment()',icon('edit')+'仪器设置'+icon('right'),'menu')+
    btn("account('password')",icon('user')+'修改密码'+icon('right'),'menu')+
@@ -361,7 +436,7 @@ function account(action='login',onLogin){
   })
  },reset?'重置密码':change?'保存密码':'登录')
 }
-const mailScope=()=>tab===3?'admin':'applicant'
+const mailScope=()=>tab===3&&state.admin?'admin':'applicant'
 function mailBanner(){
  const scope=mailScope(),admin=scope==='admin',m=state.mail||{}
  const address=m[scope]
@@ -371,8 +446,61 @@ function mailBanner(){
    address?(admin&&m.paused?'提醒已暂停 · ':'已绑定 ')+maskAddress(address):admin?'绑定邮箱，用于找回密码和接收新申请提醒':'绑定邮箱，批准或驳回时自动提醒'
  const action=setup?'配置发信':address?'管理':!m.ready?'了解详情':'绑定邮箱'
  const status=admin&&m.failed?' · '+m.failed+' 封待重试':''
- return '<section class="mail-banner"><i>'+icon('mail')+'</i><div><b>'+label+'</b><small>'+esc(desc)+status+'</small></div>'+
-  btn(setup?'setupSender()':m.ready&&!address?'bindEmail(mailScope())':'mailPanel(mailScope())',action,'link')+'</section>'
+ const quota=admin&&m.quota?btn("mailPanel('admin')",quotaUsage(m.quota,true)+icon('right'),'quota-row','aria-haspopup="dialog"'):''
+ return '<section class="mail-banner"><div class="mail-summary"><i>'+icon('mail')+'</i><div><b>'+label+'</b><small>'+esc(desc)+status+'</small></div>'+
+  btn(setup?'setupSender()':m.ready&&!address?'bindEmail(mailScope())':'mailPanel(mailScope())',action,'link')+'</div>'+quota+'</section>'
+}
+function quotaUsage(q,compact=false){
+ const notice={warning:'邮件额度偏低，',critical:'邮件额度即将用尽，',exhausted:'邮件额度已用尽，通知和验证码可能无法发送。'}[q.level]
+ const range=q.cycleStart.replaceAll('-','.')+' – '+add(q.resetAt,-1).replaceAll('-','.')
+ return '<span class="quota-usage" data-level="'+esc(q.level)+'">'+
+  (compact?'<b>邮件额度</b>':'')+
+  '<span class="quota-used">'+(compact?'本周期':'')+'已用 '+q.used+' / '+q.limit+' 封</span>'+
+  '<progress aria-label="本周期已用邮件额度" value="'+Math.min(q.used,q.limit)+'" max="'+q.limit+'"></progress>'+
+  '<strong>预计剩余 <b>'+q.remaining+'</b> 封</strong>'+
+  (compact?'':'<small>'+esc(range)+'</small>')+
+  '<small class="quota-reset">'+cn(q.resetAt)+'重置</small>'+
+  (notice?'<span class="quota-notice">'+icon('info')+notice+'站内预约和审批不受影响。</span>':'')+'</span>'
+}
+function quotaStats(q){
+ const synced=q.syncedAt?new Date(q.syncedAt+28800000).toISOString():null
+ return quotaUsage(q)+'<div class="quota-meta"><span>本月已记录 '+q.monthUsed+' 封</span><span>'+
+  (synced?'上次同步 '+cn(synced.slice(0,10))+' '+synced.slice(11,16):'尚未同步 EmailJS 记录')+'</span></div>'+
+  (q.partial?'<div class="quota-partial">本周期记录可能不完整，实际用量可能更高。</div>':'')
+}
+function quotaPanel(m){
+ return '<section id="mailQuota"><div class="quota-head"><b>邮件额度</b><small>每月 '+ +m.quota.resetAt.slice(8)+' 日重置</small>'+
+  (m.ready?btn('syncMailQuota()',icon('refresh')+'同步记录','link','id="quotaSync" title="同步近期 EmailJS 发送记录，每分钟可同步一次"'):'')+'</div>'+
+  '<div id="quotaError" role="alert"></div><div id="quotaStats" aria-live="polite">'+quotaStats(m.quota)+'</div>'+
+  '<div class="hint">按发送成功记录估算，实际额度以 <a href="https://dashboard.emailjs.com/admin" target="_blank" rel="noreferrer">EmailJS</a> 为准。</div></section>'
+}
+let quotaSyncing=false,quotaRetryAt=0,quotaTimer
+function updateQuotaButton(){
+ clearTimeout(quotaTimer)
+ const button=$('#quotaSync')
+ if(!button||!dlg.open)return
+ const left=Math.ceil((quotaRetryAt-Date.now())/1000)
+ button.disabled=quotaSyncing||left>0
+ if(!quotaSyncing&&left>0)button.textContent=left+' 秒后可同步'
+ else button.innerHTML=icon('refresh')+(quotaSyncing?'同步中…':'同步记录')
+ if(left>0&&!quotaSyncing)quotaTimer=setTimeout(updateQuotaButton,1000)
+}
+async function syncMailQuota(){
+ const error=$('#quotaError')
+ if(!state.admin||!error||saving||quotaSyncing||quotaRetryAt>Date.now())return
+ error.textContent=''
+ quotaSyncing=true
+ quotaRetryAt=Date.now()+60000
+ updateQuotaButton()
+ try{
+  await requestAction({action:'mailQuotaSync'})
+  await refresh(true,error)
+ }catch(e){
+  error.textContent=e.message
+ }finally{
+  quotaSyncing=false
+  updateQuotaButton()
+ }
 }
 function maskAddress(address){
  const [name,domain]=address.split('@')
@@ -383,7 +511,7 @@ function mailPanel(scope){
  if(admin&&!state.admin)return account()
  const address=m[scope]
  const summary=admin?'管理员邮箱用于找回密码和接收新申请提醒。暂停提醒不影响找回密码。':'绑定后，本浏览器提交的申请获批或被驳回时，你会收到邮件。请勿在公共电脑上绑定个人邮箱。'
- let body='<p class="hint">'+summary+'</p>'
+ let body=(admin&&m.quota?quotaPanel(m):'')+'<p class="hint">'+summary+'</p>'
  if(!m.ready)body+='<p class="warning">'+(admin&&!m.configurable?'发件服务由服务器管理，请联系站点维护者。':'发件服务尚未启用。预约与审批可正常进行。')+'</p>'
  if(address)body+='<div class="bound">'+icon('check')+esc(address)+'</div>'
  if(admin&&address)body+=btn("post({action:'mailPause',scope:'admin',paused:"+!m.paused+"},'"+(m.paused?'已恢复新申请提醒':'已暂停新申请提醒，仍可通过邮箱找回密码')+"')",
@@ -397,6 +525,7 @@ function mailPanel(scope){
   if(m.failed&&m.ready)body+=btn("post({action:'mailRetry'},'已重新加入发送队列')",'重试失败邮件','secondary wide')
  }
  modal(admin?'管理员邮件通知':'审批结果通知',body)
+ if(admin&&m.quota)updateQuotaButton()
 }
 function codeInput(label,name='code'){
  return field(label,name,'','text','required inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" placeholder="6 位验证码"')
@@ -558,11 +687,12 @@ function mailRoute(){
  else if(/^unsubscribe=[0-9a-f-]{36}$/i.test(route))removeEmail(route.slice('unsubscribe='.length))
 }
 function help(){
- modal('预约帮助','<p>开放时段为北京时间 08:00 至 22:00。点击第一格和最后一格，即可选择连续时段。也可在申请表中调整时间。</p><p>新预约请填写真实姓名和手机号码。公开日历仅显示姓名首字，不显示手机号。请使用个人设备提交申请。</p><p>个人申请获批后才会出现在日历上。管理员批准一份申请后，系统会驳回同时段的其他申请。开始前未获批准的申请会过期。</p><p>请使用提交申请时的浏览器查看「我的申请」。清除网站数据会丢失查询凭据。公共电脑上请勿填写敏感信息。</p><p>如需取消或修改，请联系管理员。管理员登录后可审批申请、设置仪器或修改密码。</p><p>申请人可在「我的申请」绑定邮箱，接收审批结果，也可随时解除绑定。</p><p>管理员可在「邮件通知」绑定邮箱。暂停新申请提醒后，仍可用此邮箱找回密码。更换管理员邮箱或发件配置时，需先通过原邮箱验证。</p><p>忘记管理员密码时，请在登录页选择「忘记密码？」并用已绑定的管理员邮箱接收验证码。未绑定或无法收件，请联系站点维护者。</p>')
+ modal('预约帮助','<p>开放时段为北京时间 08:00 至 22:00。点击第一格和最后一格，即可选择连续时段。也可在申请表中调整时间。</p><p>新预约请填写真实姓名和手机号码。公开日历仅显示姓名首字，不显示手机号。请使用个人设备提交申请。</p><p>个人申请获批后才会出现在日历上。管理员批准一份申请后，系统会驳回同时段的其他申请。开始前未获批准的申请会过期。</p><p>在提交申请的浏览器中打开「我的申请」，可查看进度或按时间段导出 Excel。清除网站数据会丢失查询凭据。公共电脑上请勿填写敏感信息。</p><p>如需取消或修改，请联系管理员。管理员登录后可审批申请、设置仪器、修改密码，或在「预约记录」导出指定时间段的记录。</p><p>申请人可在「我的申请」绑定邮箱，接收审批结果，也可随时解除绑定。</p><p>管理员可在「邮件通知」绑定邮箱并查看邮件额度。暂停新申请提醒后，仍可用此邮箱找回密码。更换管理员邮箱或发件配置时，需先通过原邮箱验证。</p><p>忘记管理员密码时，请在登录页选择「忘记密码？」并用已绑定的管理员邮箱接收验证码。未绑定或无法收件，请联系站点维护者。</p>')
 }
 dlg.addEventListener('cancel',e=>{if(saving)e.preventDefault()})
 dlg.addEventListener('close',()=>{if(!dlg.open)dlg.replaceChildren()})
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!dlg.open)refresh()})
+const canRefresh=()=>!document.hidden&&!saving&&!quotaSyncing&&(!dlg.open||$('#mailQuota'))
+document.addEventListener('visibilitychange',()=>{if(canRefresh())refresh()})
 window.addEventListener('hashchange',mailRoute)
 refresh().then(mailRoute)
-setInterval(()=>{if(!document.hidden&&!dlg.open&&!saving)refresh(false)},30000)
+setInterval(()=>{if(canRefresh())refresh(false)},30000)

@@ -1,16 +1,17 @@
 import {fork} from 'node:child_process'
 import {once} from 'node:events'
 import {createHash} from 'node:crypto'
-import {existsSync,mkdtempSync,readFileSync,rmSync,statSync} from 'node:fs'
+import {existsSync,mkdtempSync,readFileSync,renameSync,rmSync,statSync} from 'node:fs'
 import {DatabaseSync} from 'node:sqlite'
 import assert from 'node:assert/strict'
 import {connect} from './database.mjs'
 const temp=mkdtempSync('./data-test-')
 const source=temp+'/bookings.sqlite'
-const previousSuffixes=['.pre-mailjet.bak','.pre-emailjs.bak','.pre-email-recovery.bak']
+const previousSuffixes=['.pre-mailjet.bak','.pre-emailjs.bak','.pre-email-recovery.bak','.pre-booking-contact.bak']
 const previousSnapshots=previousSuffixes.map(s=>source+s)
-const suffix='.pre-booking-contact.bak'
+const suffix='.pre-mail-quota.bak'
 const snapshot=source+suffix
+const quotaTables=['mail_usage','mail_quota_state']
 const email='admin@example.invalid'
 const adminToken=crypto.randomUUID()
 function inspect(file){
@@ -22,7 +23,9 @@ function inspect(file){
     const bindings=table.get('mail_bindings')
       ?db.prepare('SELECT owner,email,token FROM mail_bindings ORDER BY owner').all():null
     const paused=table.get('mail_paused')?db.prepare('SELECT owner FROM mail_paused ORDER BY owner').all():null
-    return {...row,bindings,paused}
+    const quota=quotaTables.filter(name=>table.get(name))
+    const queue=table.get('mail_outbox')?db.prepare('SELECT * FROM mail_outbox ORDER BY rowid').all():null
+    return {...row,bindings,paused,queue,quota}
   }finally{db.close()}
 }
 function fingerprint(file){
@@ -40,6 +43,7 @@ function checkLegacyUpgrade({rev,data}){
   // Mail schema initialization must occur after the snapshot.
   assert.deepEqual(inspect(legacy+suffix),before)
   assert.deepEqual(inspect(legacy).bindings,[])
+  assert.deepEqual(inspect(legacy).quota,quotaTables)
   for(const previous of previousSuffixes)assert.ok(!existsSync(legacy+previous))
 }
 function checkFailedUpgrade(){
@@ -53,6 +57,17 @@ function checkFailedUpgrade(){
   assert.throws(()=>connect(invalid),{message:'Invalid booking state'})
   assert.equal(fingerprint(invalid),hash)
   assert.ok(!existsSync(invalid+suffix))
+  // An invalid existing snapshot also blocks migration and is never overwritten.
+  renameSync(invalid,invalid+suffix)
+  const valid=new DatabaseSync(invalid)
+  try{
+    valid.exec(readFileSync('drizzle/0000.sql','utf8'))
+    valid.prepare('INSERT INTO state VALUES(1,1,?)').run('{"bookings":[],"devices":[],"sessions":{}}')
+  }finally{valid.close()}
+  const before=fingerprint(invalid)
+  assert.throws(()=>connect(invalid),{message:'Invalid booking state'})
+  assert.equal(fingerprint(invalid),before)
+  assert.equal(fingerprint(invalid+suffix),hash)
 }
 const phrase=crypto.randomUUID()
 const resetHash=createHash('sha256').update(phrase).digest('hex')
@@ -117,10 +132,14 @@ try{
  const existing=new DatabaseSync(source)
  try{
    // Restore the previous release's schema in this synthetic database.
-   existing.exec('DROP TABLE mail_paused')
+   for(const table of quotaTables)existing.exec('DROP TABLE '+table)
    const bind=existing.prepare('INSERT INTO mail_bindings(owner,email,token) VALUES(?,?,?)')
    bind.run('admin',email,adminToken)
-   bind.run(createHash('sha256').update('booking:'+key).digest('hex'),'applicant@example.invalid',crypto.randomUUID())
+   const applicant=createHash('sha256').update('booking:'+key).digest('hex')
+   bind.run(applicant,'applicant@example.invalid',crypto.randomUUID())
+   existing.exec("INSERT INTO mail_paused VALUES('admin')")
+   existing.prepare(`INSERT INTO mail_outbox(id,booking,review,owner,day,start,end,due)
+     VALUES(?,2,'approved',?,?,?,?,?)`).run(crypto.randomUUID(),applicant,booking.day,600,660,Date.now())
  }finally{existing.close()}
  const before=inspect(source)
  checkLegacyUpgrade(before)
@@ -132,10 +151,13 @@ try{
  const saved=JSON.parse(backup.data)
  assert.ok(saved.pass&&saved.salt)
  assert.deepEqual(saved.bookings.map(b=>b.review),['pending','approved'])
+ assert.ok(saved.bookings.every(b=>b.person===booking.person&&b.phone===booking.phone))
  assert.equal(backup.bindings.length,2)
- assert.equal(backup.paused,null)
+ assert.deepEqual(backup.paused.map(p=>p.owner),['admin'])
+ assert.equal(backup.queue.length,1)
+ assert.deepEqual(backup.quota,[])
  assert.deepEqual(backup,before)
- assert.deepEqual(inspect(source),{...before,paused:[]})
+ assert.deepEqual(inspect(source),{...before,quota:quotaTables})
  const originalBackup=fingerprint(snapshot)
  const state=await api()
  assert.equal(state.mail.admin,'')
@@ -153,6 +175,8 @@ try{
  assert.match(await api({action:'login',password:'admin'}),/密码/)
  assert.deepEqual(await api({action:'login',password:p}),{})
  assert.equal((await api()).mail.admin,email)
+ assert.equal((await api()).mail.paused,true)
+ assert.deepEqual(await api({action:'mailPause',scope:'admin',paused:false}),{})
  assert.equal((await api()).mail.paused,false)
  assert.equal((await api()).bookings[0].note,'示例')
  assert.deepEqual(await api({action:'approve',id:1}),{})
@@ -160,8 +184,8 @@ try{
  // An existing unsubscribe link now pauses alerts without deleting recovery access.
  assert.deepEqual(await api({action:'mailUnsubscribe',token:adminToken}),{})
  await stop()
- assert.match(log,/PRE_BOOKING_CONTACT_BACKUP_OK ADMIN_BOUND=true/)
- for(const value of [email,adminToken,phrase,resetHash,key,booking.phone])assert.ok(!log.includes(value))
+ assert.match(log,/^PRE_MAIL_QUOTA_BACKUP_OK ADMIN_BOUND=true BOOKINGS=2$/m)
+ for(const value of [email,'applicant@example.invalid',adminToken,phrase,resetHash,key,booking.phone,booking.person,booking.note])assert.ok(!log.includes(value))
  await start()
  const approved=(await api()).bookings[0]
  assert.equal(approved.review,'approved')
@@ -192,7 +216,7 @@ try{
  assert.equal((await api()).admin,true)
  assert.match(await api({action:'cancel',id:approved.id},key),/登录/)
  await stop()
- assert.doesNotMatch(log,/PRE_BOOKING_CONTACT_BACKUP_OK/)
+ assert.doesNotMatch(log,/PRE_MAIL_QUOTA_BACKUP_OK/)
  cookie=''
  await start()
  assert.match(await api({action:'login',password:reset.newpass}),/密码不正确/)

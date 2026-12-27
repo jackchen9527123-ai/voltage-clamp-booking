@@ -1,5 +1,6 @@
 import {createHash, randomInt, randomUUID, scryptSync, timingSafeEqual} from 'node:crypto'
 import {MailSetupError} from './sender.mjs'
+import {createQuota} from './quota.mjs'
 
 const base=(process.env.PUBLIC_URL||'http://localhost:3000/').replace(/\/$/,'')+'/'
 const minute=60_000
@@ -75,7 +76,19 @@ export function createMail(db){
   }
  }
 
- let sender,timer,active
+ const quota=createQuota(db,transaction)
+ let sender,timer,active,syncTimer,syncTask
+ async function sendTracked(service,letter,stillBound){
+  const accepted=await service.send(letter,stillBound)
+  if(accepted===false)return false
+  // A failed local statistic must not resend an already accepted message.
+  try{quota.record()}catch{console.warn('邮件用量记录失败，等待历史同步')}
+  return true
+ }
+ function autoSync(){
+  if(!sender?.status().ready||!sender.history||syncTask)return
+  syncTask=quota.refresh(sender).catch(()=>console.warn('近期邮件用量同步失败，沿用本站记录')).finally(()=>{syncTask=null})
+ }
  function wake(delay=0){
   if(!sender||active)return
   clearTimeout(timer)
@@ -93,7 +106,7 @@ export function createMail(db){
    })
    if(!job)return
    try{
-    await sender.send(message(job),()=>binding(job.owner)?.token===job.token&&(job.owner!=='admin'||!paused()))
+    await sendTracked(sender,message(job),()=>binding(job.owner)?.token===job.token&&(job.owner!=='admin'||!paused()))
    }catch{
     const delay=retries[job.attempts]
     run('UPDATE mail_outbox SET attempts=attempts+1,due=? WHERE id=?',delay?Date.now()+delay:null,job.id)
@@ -113,11 +126,15 @@ export function createMail(db){
  }
  function stop(){
   clearTimeout(timer)
+  clearInterval(syncTimer)
   sender=null
-  return active
+  return Promise.allSettled([active,syncTask])
  }
  function start(service){
   sender=service
+  autoSync()
+  syncTimer=setInterval(autoSync,15*minute)
+  syncTimer.unref()
   wake()
  }
 
@@ -143,7 +160,7 @@ export function createMail(db){
   const info=service?.status()
   const result={ready:!!info?.ready,admin:'',applicant:binding(owner)?.email||''}
   if(admin)Object.assign(result,{
-   admin:binding('admin')?.email||'',paused:paused(),configurable:!!info?.configurable,
+   quota:quota.status(),admin:binding('admin')?.email||'',paused:paused(),configurable:!!info?.configurable,
    pending:get('SELECT count(*) AS n FROM mail_outbox WHERE due IS NOT NULL').n,
    failed:get('SELECT count(*) AS n FROM mail_outbox WHERE due IS NULL').n
   })
@@ -200,7 +217,7 @@ export function createMail(db){
   })
   check(issued,invalidCode)
   try{
-   await service.send({id:randomUUID(),to:email,subject:'电压钳预约系统 · '+purpose,
+   await sendTracked(service,{id:randomUUID(),to:email,subject:'电压钳预约系统 · '+purpose,
     text:(purpose==='邮箱验证'?'邮箱':purpose)+'验证码为 '+code+'，10 分钟内有效。'+intro+'请勿转发。如非本人操作，请忽略此邮件。'})
   }catch(e){
    run('DELETE FROM mail_codes WHERE owner=? AND salt=?',owner,salt)
@@ -290,6 +307,7 @@ export function createMail(db){
    })
   }
   bind(destination,'admin',email,x.code,'new:'+scope,candidate)
+  if(candidate)autoSync()
   wake()
  }
 
@@ -301,6 +319,10 @@ export function createMail(db){
     else run("DELETE FROM mail_bindings WHERE token=? AND owner<>'admin'",x.token)
    })
    return
+  }
+  if(x.action==='mailQuotaSync'){
+   check(admin,'请先登录管理员账号')
+   return quota.refresh(service,true)
   }
   if(x.action==='mailRetry'){
    check(admin,'请先登录管理员账号')

@@ -133,6 +133,39 @@ function updateBookings(state,x,admin,owner,field){
  return {id:booking.id,review:booking.review}
 }
 
+// Export only the requested columns, and evaluate access on this request,
+// independently of the records that may still be rendered in an open tab.
+function exportBookings(bookings,x,admin,owner){
+ const personal=x.scope==='mine'
+ check(personal||x.scope==='admin','请选择导出范围')
+ if(personal)check(owner,'请在提交申请的浏览器中导出')
+ else check(admin,'请先登录管理员账号')
+ const validDay=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&
+  Number.isFinite(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d
+ const validTime=t=>typeof t==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(t)
+ const {from,to,begin='00:00',finish='23:59',filter='all'}=x
+ check(validDay(from)&&validDay(to)&&validTime(begin)&&validTime(finish),'请选择有效日期和时间')
+ const since=from+'T'+begin,until=to+'T'+finish
+ check(since<until,'结束时间必须晚于开始时间')
+ check(['all','approved','pending','rejected','expired','canceled'].includes(filter),'请选择导出状态')
+ const now=new Date(Date.now()+28800000).toISOString().slice(0,16)
+ const moment=(day,m)=>day+'T'+String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0')
+ const rows=[]
+ for(const b of bookings){
+  if(personal&&b.ownerHash!==owner)continue
+  const {id,person,phone='',day,start,end}=b
+  const first=moment(day,start),last=moment(day,end)
+  if(last<=since||first>=until)continue
+  const kind=b.canceled?'canceled':b.review==='pending'&&first<=now?'expired':b.review
+  if(filter!=='all'&&kind!==filter)continue
+  const status={pending:'待审批',approved:now>=last?'已结束':now>=first?'使用中':'已批准',
+   canceled:'已取消',rejected:'已驳回',expired:'已过期'}[kind]
+  rows.push({id,person,phone,day,start,end,status})
+ }
+ rows.sort((a,b)=>a.day.localeCompare(b.day)||a.start-b.start||a.id-b.id)
+ return {rows}
+}
+
 function clearCookie(headers){
  headers['Set-Cookie']='clamp=; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'
 }
@@ -164,6 +197,10 @@ export default {async fetch(req,env){
  const x=await req.json()
  check(x&&typeof x==='object'&&!Array.isArray(x)&&typeof x.action==='string')
  const a=x.action
+ if(a==='exportBookings'){
+  if(x.scope==='admin')check(admin&&(await db.prepare('SELECT rev FROM state WHERE id=1').first())?.rev===row.rev,'请重新登录管理员账号或刷新后再导出')
+  return send(exportBookings(s.bookings,x,admin,owner))
+ }
  if(a.startsWith('mail')){
   check(env.mail,'邮件功能不可用')
   if(admin)check((await db.prepare('SELECT rev FROM state WHERE id=1').first())?.rev===row.rev,'资料已更新，请刷新后重试')
