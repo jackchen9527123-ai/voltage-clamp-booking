@@ -271,3 +271,15 @@ body:has(dialog[open]){overflow:hidden}
  .mail-banner small{font-size:12px}
  .mail-banner .link{font-size:13px;padding:8px 9px}
 }
+.setup-guide{border-radius:12px;background:var(--tint);padding:11px 13px;font-size:14px}
+.setup-guide summary{cursor:pointer;color:var(--action);font-weight:550}
+.setup-guide .mail-steps{margin:9px 0 0;padding-left:18px;line-height:1.65}
+.setup-guide li+li{margin-top:7px}
+.setup-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:15px 0}
+.setup-fields label{margin:0}
+.template-vars{background:white;border-radius:10px;padding:4px 8px;margin-top:9px}
+.template-vars>div{display:flex;gap:5px;align-items:center;justify-content:space-between;font-size:13px}
+.template-vars code{font-size:13px;user-select:all}
+.template-vars span{min-width:52px}
+.template-vars .link{font-size:13px;padding:8px 3px}
+@media(max-width:350px){.setup-fields input{padding-inline:8px;font-size:14px}.template-vars code{font-size:11px}}

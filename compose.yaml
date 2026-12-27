@@ -4,9 +4,10 @@ services:
     environment:
       - RESET_SHA256
       - MAIL_SETTINGS_KEY
-      - MAILJET_API_KEY
-      - MAILJET_SECRET_KEY
-      - MAIL_FROM
+      - EMAILJS_SERVICE_ID
+      - EMAILJS_TEMPLATE_ID
+      - EMAILJS_PUBLIC_KEY
+      - EMAILJS_PRIVATE_KEY
       - PUBLIC_URL
     ports:
       - "127.0.0.1:3000:3000"

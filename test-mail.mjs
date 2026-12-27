@@ -10,14 +10,17 @@ let now=Date.now()
 Date.now=()=>now
 const advance=minutes=>{now+=minutes*60_000}
 const messages=[]
-const info={ready:false,configurable:true,from:''}
-const key=crypto.randomUUID(),privateKey=crypto.randomUUID(),from='service@example.invalid'
+const info={ready:false,configurable:true}
+const key=crypto.randomUUID(),privateKey=crypto.randomUUID()
 let fail=false
 const sender={
  status:()=>info,
- async configure(publicKey,secret,email){
-  if(publicKey!==key||secret!==privateKey)throw Error('bad '+secret)
-  Object.assign(info,{ready:true,from:email})
+ prepare({publicKey,privateKey:secret}){
+  return {
+   status:()=>({ready:true}),
+   send:message=>this.send(message),
+   save(){assert.ok(publicKey===key&&secret===privateKey);info.ready=true}
+  }
  },
  async send(message){
   messages.push(message)
@@ -42,7 +45,8 @@ function client(bookingKey){
  }
 }
 const admin=client(),alice=client(crypto.randomUUID()),bob=client(crypto.randomUUID()),guest=client()
-const setup={action:'mailSetup',provider:'mailjet',apiKey:key,secretKey:privateKey,from}
+const setup={action:'mailSetup',provider:'emailjs',serviceId:'service_example',templateId:'template_example',
+ publicKey:key,privateKey,email:'reviewer@example.invalid'}
 const request=(email,scope='applicant')=>({action:'mailCode',email,scope})
 const bind=(params,code)=>({...params,action:'mailBind',code})
 const unbind={scope:'applicant',action:'mailUnbind'}
@@ -67,11 +71,24 @@ try{
  assert.match(await alice(mailA),/配置/)
  assert.equal(messages.length,0)
  await ok(admin({action:'login',password:'admin'}))
- assert.match(await admin({action:'mailSetup',apiKey:key,from}),/刷新/)
- assert.match(await admin({...setup,secretKey:undefined}),/密钥/)
- assert.match(await admin({...setup,apiKey:'fake'}),/设置失败/)
- await ok(admin(setup))
- assert.equal((await admin()).mail.from,from)
+ assert.match(await admin({action:'mailSetup',provider:'mailjet'}),/刷新/)
+ const challenge={...setup,action:'mailSetupCode'}
+ assert.match(await alice(challenge),/登录/)
+ assert.match(await admin({...setup,code:'123456'}),/失效/)
+ await ok(admin(challenge))
+ assert.equal((await guest()).mail.ready,false)
+ assert.equal((await admin()).mail.admin,'')
+ const confirmation={...setup,code:sentCode()}
+ const otherAdmin=client()
+ await ok(otherAdmin({action:'login',password:'admin'}))
+ assert.match(await otherAdmin(confirmation),/失效/)
+ assert.match(await admin({...confirmation,privateKey:'swapped-private-key'}),/失效/)
+ assert.match(await admin({...confirmation,email:'other@example.invalid'}),/失效/)
+ assert.equal((await guest()).mail.ready,false)
+ await ok(admin(confirmation))
+ assert.match(await admin(confirmation),/失效/)
+ assert.equal((await admin()).mail.admin,mailAdmin.email)
+ advance(2)
  assert.match(await alice(request('a@example.invalid,b@example.invalid')),/邮箱地址/)
  assert.match(await alice(request('a@b.c\nBcc:a@example.invalid')),/邮箱地址/)
  await verify(admin,mailAdmin)

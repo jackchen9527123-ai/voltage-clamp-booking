@@ -5,9 +5,9 @@ import {randomUUID} from 'node:crypto'
 
 // Publish a verified snapshot before starting delivery with the new provider.
 // Hard-linking on the same filesystem is atomic and never replaces an existing backup.
-function snapshotBeforeMailjet(db,file){
+function snapshotBeforeEmailJS(db,file){
   if(file===':memory:'||!file)return
-  const target=file+'.pre-mailjet.bak'
+  const target=file+'.pre-emailjs.bak'
   if(existsSync(target))return
   const rows='SELECT id,rev,data FROM state ORDER BY id'
   const original=db.prepare(rows).all()
@@ -29,7 +29,7 @@ function snapshotBeforeMailjet(db,file){
     fsyncSync(descriptor)
     try{linkSync(temporary,target)}
     catch(error){if(error.code!=='EEXIST')throw error}
-    console.log('PRE_MAILJET_BACKUP_OK')
+    console.log('PRE_EMAILJS_BACKUP_OK')
   }finally{
     closeSync(descriptor)
     unlinkSync(temporary)
@@ -43,7 +43,7 @@ export function connect(file){
   if(!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='state'").get()){
     db.exec(readFileSync(new URL('./drizzle/0000.sql', import.meta.url),'utf8'))
   }else{
-    try{snapshotBeforeMailjet(db,file)}
+    try{snapshotBeforeEmailJS(db,file)}
     catch(error){db.close();throw error}
   }
   const mail=createMail(db)

@@ -73,7 +73,7 @@ export function createMail(db){
  }
  async function deliver(){
   while(sender?.status().ready){
-   // Lease one job at a time. A restart can retry it with the same provider id.
+   // Lease one job at a time. A restart can retry unfinished jobs.
    const job=transaction(()=>{
     const item=get(`SELECT o.*,b.email,b.token FROM mail_outbox o JOIN mail_bindings b USING(owner)
      WHERE due<=? ORDER BY due,o.rowid LIMIT 1`,Date.now())
@@ -82,7 +82,7 @@ export function createMail(db){
    })
    if(!job)return
    try{
-    await sender.send(message(job))
+    await sender.send(message(job),()=>binding(job.owner)?.token===job.token)
    }catch{
     const delay=retries[job.attempts]
     run('UPDATE mail_outbox SET attempts=attempts+1,due=? WHERE id=?',delay?Date.now()+delay:null,job.id)
@@ -132,14 +132,14 @@ export function createMail(db){
   const info=service?.status()
   const result={ready:!!info?.ready,admin:'',applicant:binding(owner)?.email||''}
   if(admin)Object.assign(result,{
-   admin:binding('admin')?.email||'',configurable:!!info?.configurable,from:info?.from||'',
+   admin:binding('admin')?.email||'',configurable:!!info?.configurable,
    pending:get('SELECT count(*) AS n FROM mail_outbox WHERE due IS NOT NULL').n,
    failed:get('SELECT count(*) AS n FROM mail_outbox WHERE due IS NULL').n
   })
   return result
  }
 
- async function requestCode(service,owner,email){
+ async function requestCode(service,owner,email,challenge=''){
   check(service?.status().ready,'邮件服务尚未配置，请联系管理员')
   const now=Date.now(),recipient=sha(email),salt=randomUUID()
   const code=String(randomInt(1_000_000)).padStart(6,'0')
@@ -152,55 +152,61 @@ export function createMail(db){
    check(rate.n<5,'验证码发送次数过多，请一小时后再试')
    run('INSERT INTO mail_requests VALUES(?,?,?)',owner,recipient,now)
    run('INSERT OR REPLACE INTO mail_codes(owner,recipient,salt,proof,expires) VALUES(?,?,?,?,?)',
-    owner,recipient,salt,scryptSync(code,salt,32),now+10*minute)
+    owner,recipient,salt,scryptSync(code+challenge,salt,32),now+10*minute)
   })
   try{
    await service.send({id:randomUUID(),to:email,subject:'电压钳预约系统 · 邮箱验证',
     text:'邮箱验证码为 '+code+'，10 分钟内有效。请勿转发。如非本人操作，请忽略此邮件。'})
-  }catch{
+  }catch(e){
    run('DELETE FROM mail_codes WHERE owner=? AND salt=?',owner,salt)
+   if(challenge&&e instanceof MailSetupError)throw e
    throw new Error('验证码发送失败，请稍后重试或联系管理员检查邮件服务')
   }
  }
 
- function bind(owner,email,code){
+ function bind(owner,email,code,challenge='',candidate=null){
+  const target=candidate?'admin':owner
   const verified=transaction(()=>{
    const saved=get('SELECT * FROM mail_codes WHERE owner=?',owner)
    if(!saved||saved.expires<=Date.now()||saved.mistakes>=5)return false
    if(typeof code!=='string'||!/^\d{6}$/.test(code)||saved.recipient!==sha(email)
-      ||!timingSafeEqual(saved.proof,scryptSync(code,saved.salt,32))){
+      ||!timingSafeEqual(saved.proof,scryptSync(code+challenge,saved.salt,32))){
     run('UPDATE mail_codes SET mistakes=mistakes+1 WHERE owner=?',owner)
     return false
    }
    run('DELETE FROM mail_codes WHERE owner=?',owner)
-   if(binding(owner)?.email!==email){
+   if(binding(target)?.email!==email){
     // ON DELETE CASCADE removes retries for the old recipient.
-    run('DELETE FROM mail_bindings WHERE owner=?',owner)
-    run('INSERT INTO mail_bindings VALUES(?,?,?)',owner,email,randomUUID())
+    run('DELETE FROM mail_bindings WHERE owner=?',target)
+    run('INSERT INTO mail_bindings VALUES(?,?,?)',target,email,randomUUID())
+   }
+   if(candidate){
+    run("DELETE FROM mail_codes WHERE owner='admin'")
+    candidate.save()
    }
    return true
   })
   check(verified,'验证码错误或已失效，请检查邮箱和验证码')
  }
 
- async function action(service,x,admin,applicant){
+ async function action(service,x,admin,applicant,session){
   if(x.action==='mailUnsubscribe'){
    check(typeof x.token==='string'&&x.token.length===36,'退订链接无效')
    run('DELETE FROM mail_bindings WHERE token=?',x.token)
    return
   }
-  if(x.action==='mailSetup'||x.action==='mailRetry'){
+  if(x.action==='mailSetup'||x.action==='mailSetupCode'||x.action==='mailRetry'){
    check(admin,'请先登录管理员账号')
-   if(x.action==='mailSetup'){
+   if(x.action!=='mailRetry'){
     check(service?.status().configurable,'当前不允许通过网页设置邮件服务')
-    check(x.provider==='mailjet','发件服务已更新，请刷新页面后配置 Mailjet')
-    check(typeof x.apiKey==='string'&&typeof x.secretKey==='string','请填写 Mailjet 的两项密钥')
-    const from=x.from===''||x.from===undefined?'':address(x.from)
-    try{await service.configure(x.apiKey,x.secretKey,from)}
-    catch(e){
-     if(e instanceof MailSetupError)throw e
-     throw new Error('邮件服务设置失败，请检查密钥及发件邮箱')
-    }
+    check(x.provider==='emailjs','发件服务已更新，请刷新页面后配置 EmailJS')
+    const email=address(x.email)
+    const {serviceId,templateId,publicKey,privateKey}=x
+    const candidate=service.prepare({serviceId,templateId,publicKey,privateKey})
+    // Require the same credentials and logged-in session that delivered the code.
+    const challenge=sha(JSON.stringify([session,serviceId,templateId,publicKey,privateKey]))
+    if(x.action==='mailSetupCode')return requestCode(candidate,'emailjs-setup',email,challenge)
+    bind('emailjs-setup',email,x.code,challenge,candidate)
    }else{
     check(service?.status().ready,'请先配置邮件服务')
     run('UPDATE mail_outbox SET attempts=0,due=? WHERE due IS NULL',Date.now())

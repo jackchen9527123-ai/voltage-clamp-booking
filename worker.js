@@ -165,7 +165,7 @@ export default {async fetch(req,env){
  if(a.startsWith('mail')){
   check(env.mail,'邮件功能不可用')
   if(admin)check((await db.prepare('SELECT rev FROM state WHERE id=1').first())?.rev===row.rev,'资料已更新，请刷新后重试')
-  await env.mail.action(env.sender,x,admin,owner)
+  await env.mail.action(env.sender,x,admin,owner,token)
   return send({})
  }
  let error='',response={},events=[]

@@ -369,49 +369,80 @@ function mailPanel(scope){
  if(m.ready)body+=btn("bindEmail('"+scope+"')",address?'更换邮箱':'绑定邮箱','primary wide')
  if(address)body+=btn("removeEmail('"+scope+"')",'解除绑定','link wide')
  if(admin){
-  body+='<div class="mail-service"><b>发件服务</b><p class="hint">Mailjet · '+(m.ready?esc(m.from):'尚未启用')+'</p>'+
+  body+='<div class="mail-service"><b>发件服务</b><p class="hint">EmailJS · '+(m.ready?'已启用':'尚未启用')+'</p>'+
    (m.configurable?btn('setupSender()',m.ready?'更换发件配置':'配置发件服务','link'):'')+'</div>'
   if(m.ready)body+='<p class="hint">等待发送 '+m.pending+' 封　发送失败 '+m.failed+' 封</p>'
   if(m.failed&&m.ready)body+=btn("post({action:'mailRetry'},'已重新加入发送队列')",'重试失败邮件','secondary wide')
  }
  modal(admin?'管理员邮件通知':'审批结果通知',body)
 }
+function verificationFields(scope,notice){
+ return '<div class="code-line">'+field('邮箱验证码','code','','text','required inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" placeholder="6 位验证码"')+
+  btn("sendCode('"+scope+"')",'获取验证码','secondary','id="getCode"')+'</div>'+
+  '<p class="hint" id="codeHint" role="status">'+notice+'</p>'
+}
+function setupRequest(x,action){
+ return {action,provider:'emailjs',serviceId:x.serviceId.trim(),templateId:x.templateId.trim(),
+  publicKey:x.publicKey.trim(),privateKey:x.privateKey.trim(),email:x.email.trim(),code:x.code?.trim()}
+}
 function setupSender(){
  if(!state.admin)return account()
  if(!state.mail?.configurable)return mailPanel('admin')
- const setup=(state.usingDefault?'<p class="warning">当前仍在使用公开的默认密码。建议先到「管理员 → 修改密码」更改密码，再配置发信。</p>':'')+
- '<ol class="mail-steps"><li><a href="https://app.mailjet.com/signup" rel="noreferrer" target="_blank">注册 Mailjet 免费版</a>，并<a href="https://app.mailjet.com/account/sender" rel="noreferrer" target="_blank">验证发件邮箱</a>。</li>'+
- '<li>打开<a href="https://app.mailjet.com/account/apikeys" rel="noreferrer" target="_blank">密钥页面</a>，复制同一组 API Key 和 Secret Key。</li></ol>'+
- field('API Key','apiKey','','password','required minlength="16" maxlength="128" autocomplete="new-password" placeholder="粘贴 Mailjet API Key"')+
- field('Secret Key','secretKey','','password','required minlength="16" maxlength="128" autocomplete="new-password" placeholder="粘贴 Mailjet Secret Key"')+
- field('发件邮箱（选填）','from',state.mail.from,'email','maxlength="254" autocomplete="off" placeholder="留空时自动使用唯一已验证邮箱"')+
- '<p class="hint">仅在服务器加密保存。校验时不会实际发信。保存后请绑定管理员收件邮箱。</p>'
- modal('配置发件服务',setup,async x=>{
-  const ok=await post({action:'mailSetup',provider:'mailjet',apiKey:x.apiKey.trim(),secretKey:x.secretKey.trim(),from:x.from.trim()},'发件服务已启用')
-  if(ok&&state.mail?.ready)state.mail.admin?mailPanel('admin'):bindEmail('admin',state.mail.from)
- },'验证并保存')
+ const link=(path,text)=>'<a href="https://dashboard.emailjs.com/'+path+'" rel="noreferrer" target="_blank">'+text+'</a>'
+ const secret='required minlength="8" maxlength="256" autocomplete="new-password" placeholder="粘贴密钥"'
+ const setup=(state.usingDefault?'<p class="warning">建议先到「管理员 → 修改密码」更改公开的默认密码，再配置发信。</p>':'')+
+  '<details class="setup-guide"><summary>如何设置 EmailJS 免费版？</summary><ol class="mail-steps">'+
+  '<li>'+link('sign-up','注册免费账号')+'，在 '+link('admin','Email Services')+' 连接发件邮箱，复制 Service ID。</li>'+
+  '<li>在 '+link('admin/templates','Email Templates')+' 新建模板，按下表替换内容，保存后复制 Template ID。不要填固定收件人，清空抄送、密送和自动回复。</li></ol>'+
+  '<div class="template-vars">'+[['To Email','to_email'],['Subject','subject'],['Content','message']].map(([label,v])=>
+   '<div><span>'+label+'</span><code>{{'+v+'}}</code>'+btn('copyVariable(this)','复制','link')+'</div>').join('')+'</div>'+
+  '<ol class="mail-steps" start="3"><li>在 '+link('admin/account/security','Security')+' 选择 Server-side，允许服务器通过私钥发信。从 '+link('admin/account','Account')+' 复制两项密钥。请勿在聊天中分享。</li>'+
+  '<li>填写下方设置，用管理员邮箱收取验证码。输入后点击「验证并启用」。</li></ol></details>'+
+  '<div class="setup-fields">'+
+  field('Service ID','serviceId','','text','required maxlength="100" autocomplete="off" placeholder="service_…"')+
+  field('Template ID','templateId','','text','required maxlength="100" autocomplete="off" placeholder="template_…"')+
+  field('Public Key','publicKey','','password',secret)+field('Private Key','privateKey','','password',secret)+'</div>'+
+  field('管理员收件邮箱','email',state.mail.admin,'email','required maxlength="254" autocomplete="email" placeholder="接收验证码和新申请提醒"')+
+  verificationFields('setup','获取验证码会发送一封邮件。验证码 10 分钟有效，验证后加密保存配置并绑定收件邮箱。')
+ modal('配置发件服务',setup,x=>post(setupRequest(x,'mailSetup'),'EmailJS 已启用，管理员邮箱已绑定'),'验证并启用')
 }
-function bindEmail(scope,prefill=''){
+async function copyVariable(button){
+ const element=button.previousElementSibling
+ try{
+  await navigator.clipboard.writeText(element.textContent)
+  button.textContent='已复制'
+  setTimeout(()=>button.textContent='复制',1800)
+ }catch{
+  const range=document.createRange()
+  range.selectNodeContents(element)
+  const selection=window.getSelection()
+  selection.removeAllRanges()
+  selection.addRange(range)
+  button.textContent='请复制'
+ }
+}
+function bindEmail(scope){
  modal(scope==='admin'?'绑定管理员邮箱':'绑定申请人邮箱',
-  field('收件邮箱','email',prefill,'email','required maxlength="254" autocomplete="email" placeholder="QQ、163 或学校邮箱"')+
-  '<div class="code-line">'+field('邮箱验证码','code','','text','required inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" placeholder="6 位验证码"')+
-  btn("sendCode('"+scope+"')",'获取验证码','secondary','id="getCode"')+'</div>'+
-  '<p class="hint" id="codeHint" role="status">验证码 10 分钟内有效。邮件由 Mailjet 发送，绑定后可随时解除。'+(scope==='applicant'?'仅关联本浏览器内的申请，请勿在公共电脑绑定。':'')+'</p>',
+  field('收件邮箱','email','','email','required maxlength="254" autocomplete="email" placeholder="QQ、163 或学校邮箱"')+
+  verificationFields(scope,'验证码 10 分钟内有效。邮件由 EmailJS 发送，绑定后可随时解除。'+(scope==='applicant'?'仅关联本浏览器内的申请，请勿在公共电脑绑定。':'')),
   x=>post({action:'mailBind',scope,email:x.email.trim(),code:x.code.trim()},'绑定成功，已开启邮件通知'),'确认绑定')
 }
 async function sendCode(scope){
  const form=dlg.querySelector('form'),control=form.elements.email,button=$('#getCode')
- if(saving||!control.reportValidity())return
+ const fields=Array.from(form.querySelectorAll('input:not([name=code])'))
+ if(saving||!fields.every(el=>el.reportValidity()))return
  saving=true
  const err=$('#error')
  err.textContent=''
  button.disabled=true
- control.readOnly=true
+ fields.forEach(el=>el.readOnly=true)
  const submit=form.querySelector('footer .primary')
  submit.disabled=true
  button.textContent='发送中…'
  try{
-  await requestAction({action:'mailCode',scope,email:control.value.trim()})
+  form.elements.code.value=''
+  await requestAction(scope==='setup'?setupRequest(Object.fromEntries(new FormData(form)),'mailSetupCode'):
+   {action:'mailCode',scope,email:control.value.trim()})
   if(!form.isConnected||!dlg.open)return
   form.querySelector('#codeHint').textContent='验证码已发出，10 分钟内有效。若未收到，请查看垃圾邮件。'
   form.elements.code.focus()
@@ -428,7 +459,7 @@ async function sendCode(scope){
   button.disabled=false
   button.textContent='重新发送'
  }finally{
-  control.readOnly=false
+  fields.forEach(el=>el.readOnly=false)
   submit.disabled=false
   saving=false
  }

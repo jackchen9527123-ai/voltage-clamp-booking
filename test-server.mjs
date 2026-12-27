@@ -6,7 +6,8 @@ import {DatabaseSync} from 'node:sqlite'
 import assert from 'node:assert/strict'
 const temp=mkdtempSync('./data-test-')
 const source=temp+'/bookings.sqlite'
-const snapshot=source+'.pre-mailjet.bak'
+const previousSnapshot=source+'.pre-mailjet.bak'
+const snapshot=source+'.pre-emailjs.bak'
 function inspect(file){
   const db=new DatabaseSync(file,{readOnly:true})
   try{
@@ -55,6 +56,12 @@ try{
  const booking={action:'book',day:'2099-04-20',start:540,end:600,person:'测试',note:'示例',device:1}
  assert.deepEqual(await api(booking,key),{id:1,review:'pending'})
  assert.equal((await api()).bookings[0].review,'pending')
+ // The previous release already made a snapshot before the next booking.
+ const earlier=new DatabaseSync(source,{readOnly:true})
+ try{earlier.prepare('VACUUM INTO ?').run(previousSnapshot)}
+ finally{earlier.close()}
+ const previousHash=fingerprint(previousSnapshot)
+ assert.equal(JSON.parse(inspect(previousSnapshot).data).bookings.length,1)
  assert.deepEqual(await api({...booking,start:600,end:660}),{id:2,review:'approved'})
  await stop()
  assert.ok(!existsSync(snapshot))
@@ -62,6 +69,7 @@ try{
  cookie=''
  await start()
  assert.equal(statSync(snapshot).mode&0o777,0o600)
+ assert.equal(fingerprint(previousSnapshot),previousHash)
  const backup=inspect(snapshot)
  const saved=JSON.parse(backup.data)
  assert.ok(saved.pass&&saved.salt)
@@ -118,6 +126,7 @@ try{
  assert.ok(!JSON.stringify(restored).includes(resetHash))
  assert.deepEqual(await api({action:'logout'}),{})
  assert.equal(fingerprint(snapshot),originalBackup)
+ assert.equal(fingerprint(previousSnapshot),previousHash)
  assert.ok(inspect(source).rev>backup.rev)
  assert.equal(statSync(snapshot).mode&0o777,0o600)
  console.log('HTTP, password reset, SQLite persistence and snapshot checks passed')
