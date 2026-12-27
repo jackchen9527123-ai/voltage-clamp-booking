@@ -329,12 +329,16 @@ function account(action='login',onLogin){
    btn("post({action:'logout'},'已退出登录',()=>{tab=0;query=''})",'退出登录','signout'))
  }
  const reset=action==='reset',change=action==='password'
- const password=field(reset?'重置口令':change?'原密码':'管理员密码',reset?'phrase':'password','','password','required maxlength="128" autocomplete="'+(reset?'off':'current-password')+'"')
+ const password=reset?
+  field('已绑定的管理员邮箱','email','','email','required maxlength="254" autocomplete="email" placeholder="请输入完整邮箱地址"')+
+  verificationFields('reset','仅可通过已绑定的管理员邮箱找回密码。未绑定或无法收件，请联系站点维护者。'):
+  field(change?'原密码':'管理员密码','password','','password','required maxlength="128" autocomplete="current-password"')
  const input=(label,k)=>field(label,k,'','password','required minlength="8" maxlength="128" autocomplete="new-password"')
  const extra=change||reset?input('新密码（至少 8 位）','newpass')+input('确认新密码','repeat'):btn("account('reset')",'忘记密码？','link forgot')
  modal(reset?'重置管理员密码':change?'修改密码':'管理员登录',password+extra,x=>{
   if(x.newpass!==x.repeat)return $('#error').textContent='两次输入的密码不一致'
-  post({action,password:x.password,phrase:x.phrase,newpass:x.newpass},reset?'密码已重置，请使用新密码登录':change?'密码已修改':'登录成功',()=>{
+  const data=reset?{action,email:x.email.trim(),code:x.code.trim(),newpass:x.newpass}:{action,password:x.password,newpass:x.newpass}
+  post(data,reset?'密码已重置，请使用新密码登录':change?'密码已修改':'登录成功',()=>{
    if(action==='login'){tab=3;filter='待审批';query='';window.scrollTo(0,0)}
    if(reset){tab=0;query=''}
   }).then(ok=>{
@@ -347,12 +351,13 @@ function mailBanner(){
  const scope=mailScope(),admin=scope==='admin',m=state.mail||{}
  const address=m[scope]
  const label=admin?'新申请提醒':'审批结果通知'
- const desc=!m.ready?(admin?'配置发件服务后可绑定收件邮箱':'邮件暂未开启，审批结果可在本页查看'):
-   address?'已绑定 '+maskAddress(address):admin?'绑定邮箱，有新申请时自动提醒':'绑定邮箱，批准或驳回时自动提醒'
- const action=admin&&!m.ready?'配置发信':!m.ready?'了解详情':address?'管理':'绑定邮箱'
+ const setup=admin&&!m.ready&&m.configurable&&!address
+ const desc=!m.ready?(setup?'配置发件服务后可绑定管理员邮箱':admin?'发件服务未启用，请检查邮件设置':'邮件暂未开启，审批结果可在本页查看'):
+   address?(admin&&m.paused?'提醒已暂停 · ':'已绑定 ')+maskAddress(address):admin?'绑定邮箱，用于找回密码和接收新申请提醒':'绑定邮箱，批准或驳回时自动提醒'
+ const action=setup?'配置发信':address?'管理':!m.ready?'了解详情':'绑定邮箱'
  const status=admin&&m.failed?' · '+m.failed+' 封待重试':''
  return '<section class="mail-banner"><i>'+icon('mail')+'</i><div><b>'+label+'</b><small>'+esc(desc)+status+'</small></div>'+
-  btn(admin&&!m.ready?'setupSender()':m.ready&&!address?'bindEmail(mailScope())':'mailPanel(mailScope())',action,'link')+'</section>'
+  btn(setup?'setupSender()':m.ready&&!address?'bindEmail(mailScope())':'mailPanel(mailScope())',action,'link')+'</section>'
 }
 function maskAddress(address){
  const [name,domain]=address.split('@')
@@ -362,12 +367,14 @@ function mailPanel(scope){
  const admin=scope==='admin',m=state.mail||{}
  if(admin&&!state.admin)return account()
  const address=m[scope]
- const summary=admin?'申请人提交预约申请后，系统会向这个邮箱发送待审批提醒。':'绑定后，本浏览器提交的申请获批或被驳回时，你会收到邮件。请勿在公共电脑上绑定个人邮箱。'
+ const summary=admin?'管理员邮箱用于找回密码和接收新申请提醒。暂停提醒不影响找回密码。':'绑定后，本浏览器提交的申请获批或被驳回时，你会收到邮件。请勿在公共电脑上绑定个人邮箱。'
  let body='<p class="hint">'+summary+'</p>'
- if(!m.ready)body+='<p class="warning">管理员尚未配置发件服务。预约与审批可正常进行。</p>'
+ if(!m.ready)body+='<p class="warning">'+(admin&&!m.configurable?'发件服务由服务器管理，请联系站点维护者。':'发件服务尚未启用。预约与审批可正常进行。')+'</p>'
  if(address)body+='<div class="bound">'+icon('check')+esc(address)+'</div>'
+ if(admin&&address)body+=btn("post({action:'mailPause',scope:'admin',paused:"+!m.paused+"},'"+(m.paused?'已恢复新申请提醒':'已暂停新申请提醒，仍可通过邮箱找回密码')+"')",
+  '新申请提醒<span>'+(m.paused?'已暂停':'已开启')+'</span><i></i>','mail-toggle','id="mailPause" role="switch" aria-checked="'+!m.paused+'" aria-label="新申请提醒"')
  if(m.ready)body+=btn("bindEmail('"+scope+"')",address?'更换邮箱':'绑定邮箱','primary wide')
- if(address)body+=btn("removeEmail('"+scope+"')",'解除绑定','link wide')
+ if(address&&!admin)body+=btn('removeEmail()','解除绑定','link wide')
  if(admin){
   body+='<div class="mail-service"><b>发件服务</b><p class="hint">EmailJS · '+(m.ready?'已启用':'尚未启用')+'</p>'+
    (m.configurable?btn('setupSender()',m.ready?'更换发件配置':'配置发件服务','link'):'')+'</div>'
@@ -376,35 +383,48 @@ function mailPanel(scope){
  }
  modal(admin?'管理员邮件通知':'审批结果通知',body)
 }
-function verificationFields(scope,notice){
- return '<div class="code-line">'+field('邮箱验证码','code','','text','required inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" placeholder="6 位验证码"')+
+function codeInput(label,name='code'){
+ return field(label,name,'','text','required inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" placeholder="6 位验证码"')
+}
+function verificationFields(scope,notice,old=false){
+ return '<div class="code-line">'+(old?codeInput(scope==='setup'?'原发件服务验证码':'原邮箱验证码','oldCode'):codeInput('邮箱验证码'))+
   btn("sendCode('"+scope+"')",'获取验证码','secondary','id="getCode"')+'</div>'+
   '<p class="hint" id="codeHint" role="status">'+notice+'</p>'
 }
+function verificationSteps(scope,step=1){
+ const labels=scope==='setup'?['验证原发件服务','验证新发件服务']:['验证原邮箱','验证新邮箱']
+ return '<div class="verification-steps">'+labels.map((label,i)=>
+  '<span'+(step===i+1?' aria-current="step"':'')+'><i>'+(i+1)+'</i>'+label+'</span>').join('')+'</div>'
+}
 function setupRequest(x,action){
  return {action,provider:'emailjs',serviceId:x.serviceId.trim(),templateId:x.templateId.trim(),
-  publicKey:x.publicKey.trim(),privateKey:x.privateKey.trim(),email:x.email.trim(),code:x.code?.trim()}
+  publicKey:x.publicKey.trim(),privateKey:x.privateKey.trim(),email:x.email.trim(),
+  ...(action==='mailSetup'?{code:x.code.trim()}:{})}
 }
 function setupSender(){
  if(!state.admin)return account()
  if(!state.mail?.configurable)return mailPanel('admin')
+ const changing=!!state.mail.admin
  const link=(path,text)=>'<a href="https://dashboard.emailjs.com/'+path+'" rel="noreferrer" target="_blank">'+text+'</a>'
  const secret='required minlength="8" maxlength="256" autocomplete="new-password" placeholder="粘贴密钥"'
- const setup=(state.usingDefault?'<p class="warning">建议先到「管理员 → 修改密码」更改公开的默认密码，再配置发信。</p>':'')+
+ const setup=(changing?verificationSteps('setup'):'')+
+  (state.usingDefault?'<p class="warning">建议先到「管理员 → 修改密码」更改公开的默认密码，再配置发信。</p>':'')+
   '<details class="setup-guide"><summary>如何设置 EmailJS 免费版？</summary><ol class="mail-steps">'+
   '<li>'+link('sign-up','注册免费账号')+'，在 '+link('admin','Email Services')+' 连接发件邮箱，复制 Service ID。</li>'+
   '<li>在 '+link('admin/templates','Email Templates')+' 新建模板，按下表替换内容，保存后复制 Template ID。不要填固定收件人，清空抄送、密送和自动回复。</li></ol>'+
   '<div class="template-vars">'+[['To Email','to_email'],['Subject','subject'],['Content','message']].map(([label,v])=>
    '<div><span>'+label+'</span><code>{{'+v+'}}</code>'+btn('copyVariable(this)','复制','link')+'</div>').join('')+'</div>'+
   '<ol class="mail-steps" start="3"><li>在 '+link('admin/account/security','Security')+' 选择 Server-side，允许服务器通过私钥发信。从 '+link('admin/account','Account')+' 复制两项密钥。请勿在聊天中分享。</li>'+
-  '<li>填写下方设置，用管理员邮箱收取验证码。输入后点击「验证并启用」。</li></ol></details>'+
+  '<li>填写下方设置。'+(changing?'原发件服务和新发件服务将依次向同一个管理员邮箱发送验证码。':'用管理员邮箱收取验证码。')+'验证后点击「验证并启用」。</li></ol></details>'+
   '<div class="setup-fields">'+
   field('Service ID','serviceId','','text','required maxlength="100" autocomplete="off" placeholder="service_…"')+
   field('Template ID','templateId','','text','required maxlength="100" autocomplete="off" placeholder="template_…"')+
   field('Public Key','publicKey','','password',secret)+field('Private Key','privateKey','','password',secret)+'</div>'+
-  field('管理员收件邮箱','email',state.mail.admin,'email','required maxlength="254" autocomplete="email" placeholder="接收验证码和新申请提醒"')+
-  verificationFields('setup','获取验证码会发送一封邮件。验证码 10 分钟有效，验证后加密保存配置并绑定收件邮箱。')
- modal('配置发件服务',setup,x=>post(setupRequest(x,'mailSetup'),'EmailJS 已启用，管理员邮箱已绑定'),'验证并启用')
+  field('管理员收件邮箱','email',state.mail.admin,'email',changing?'readonly':'required maxlength="254" autocomplete="email" placeholder="用于找回密码和接收新申请提醒"')+
+  verificationFields('setup',changing?'先通过原发件服务获取验证码，再验证新发件服务。如需更换收件邮箱，请在「邮件通知」中单独操作。':'验证码 10 分钟内有效。验证后将加密保存配置，并绑定管理员邮箱用于找回密码和接收新申请提醒。',changing)
+ modal(changing?'更换发件配置':'配置发件服务',setup,
+  x=>changing?verifyCurrent('setup',x):post(setupRequest(x,'mailSetup'),'EmailJS 已启用，管理员邮箱已绑定'),
+  changing?'验证并继续':'验证并启用')
 }
 async function copyVariable(button){
  const element=button.previousElementSibling
@@ -422,30 +442,60 @@ async function copyVariable(button){
  }
 }
 function bindEmail(scope){
- modal(scope==='admin'?'绑定管理员邮箱':'绑定申请人邮箱',
-  field('收件邮箱','email','','email','required maxlength="254" autocomplete="email" placeholder="QQ、163 或学校邮箱"')+
-  verificationFields(scope,'验证码 10 分钟内有效。邮件由 EmailJS 发送，绑定后可随时解除。'+(scope==='applicant'?'仅关联本浏览器内的申请，请勿在公共电脑绑定。':'')),
-  x=>post({action:'mailBind',scope,email:x.email.trim(),code:x.code.trim()},'绑定成功，已开启邮件通知'),'确认绑定')
+ const admin=scope==='admin',changing=admin&&!!state.mail.admin
+ const notice=changing?'先向原邮箱 '+esc(maskAddress(state.mail.admin))+' 发送验证码。验证通过后，系统会向新邮箱发送验证码。':
+  '验证码 10 分钟内有效。'+(admin?'绑定后可通过此邮箱找回密码和接收新申请提醒。':'仅关联本浏览器内的申请，可随时解除绑定。请勿在公共电脑绑定。')
+ modal(changing?'更换管理员邮箱':admin?'绑定管理员邮箱':'绑定申请人邮箱',
+  (changing?verificationSteps(scope):'')+
+  field(changing?'新邮箱':'收件邮箱','email','','email','required maxlength="254" autocomplete="email" placeholder="QQ、163 或学校邮箱"')+
+  verificationFields(scope,notice,changing),
+  x=>changing?verifyCurrent(scope,x):post({action:'mailBind',scope,email:x.email.trim(),code:x.code.trim()},'绑定成功，已开启邮件通知'),
+  changing?'验证并继续':'确认绑定')
 }
-async function sendCode(scope){
- const form=dlg.querySelector('form'),control=form.elements.email,button=$('#getCode')
- const fields=Array.from(form.querySelectorAll('input:not([name=code])'))
- if(saving||!fields.every(el=>el.reportValidity()))return
+function allowRestart(scope){
+ const back=dlg.querySelector('footer .secondary')
+ back.id='restartVerification'
+ back.textContent='重新开始'
+ back.onclick=()=>scope==='setup'?setupSender():bindEmail('admin')
+}
+async function requestVerification(data,button,done){
+ if(saving)return
  saving=true
- const err=$('#error')
+ const form=button.form,err=$('#error'),label=button.textContent
+ const controls=Array.from(form.querySelectorAll('button:enabled,input:enabled'))
  err.textContent=''
- button.disabled=true
- fields.forEach(el=>el.readOnly=true)
- const submit=form.querySelector('footer .primary')
- submit.disabled=true
+ controls.forEach(el=>el.disabled=true)
  button.textContent='发送中…'
  try{
-  form.elements.code.value=''
-  await requestAction(scope==='setup'?setupRequest(Object.fromEntries(new FormData(form)),'mailSetupCode'):
-   {action:'mailCode',scope,email:control.value.trim()})
-  if(!form.isConnected||!dlg.open)return
-  form.querySelector('#codeHint').textContent='验证码已发出，10 分钟内有效。若未收到，请查看垃圾邮件。'
-  form.elements.code.focus()
+  await requestAction(data)
+ }catch(e){
+  err.textContent=e.message
+  return
+ }finally{
+  controls.forEach(el=>el.disabled=false)
+  button.textContent=label
+  saving=false
+ }
+ if(form.isConnected&&dlg.open)done()
+}
+function sendCode(scope){
+ const form=dlg.querySelector('form'),button=$('#getCode'),old=form.elements.oldCode
+ const fields=scope==='setup'?Array.from(form.querySelectorAll('input:not([name=code],[name=oldCode])')):[form.elements.email]
+ if(saving||!fields.every(el=>el.reportValidity()))return
+ const email=form.elements.email.value.trim()
+ const data=scope==='setup'?setupRequest(Object.fromEntries(new FormData(form)),old?'mailSetupOldCode':'mailSetupCode'):
+  scope==='reset'?{action:'resetCode',email}:{action:old?'mailOldCode':'mailCode',scope,email}
+ const code=old||form.elements.code
+ code.value=''
+ requestVerification(data,button,()=>{
+  if(old){
+   fields.forEach(el=>el.readOnly=true)
+   allowRestart(scope)
+  }
+  form.querySelector('#codeHint').textContent=scope==='reset'?
+   '若与已绑定邮箱一致，验证码将发送至该邮箱。验证码 10 分钟内有效。未绑定或无法收件，请联系站点维护者。':
+   (old?'验证码已发送至原邮箱 '+maskAddress(state.mail.admin):'验证码已发出')+'，10 分钟内有效。若未收到，请查看垃圾邮件。'
+  code.focus()
   let left=60
   const tick=()=>{
    if(!button.isConnected||!dlg.open)return
@@ -454,19 +504,31 @@ async function sendCode(scope){
    if(left>0){left--;setTimeout(tick,1000)}
   }
   tick()
- }catch(e){
-  err.textContent=e.message
-  button.disabled=false
-  button.textContent='重新发送'
- }finally{
-  fields.forEach(el=>el.readOnly=false)
-  submit.disabled=false
-  saving=false
- }
+ })
 }
-function removeEmail(scope,token){
- modal('停止邮件通知','<p>确认解除此邮箱的通知绑定吗？已有申请和预约将保留。</p>',
-  ()=>post(token?{action:'mailUnsubscribe',token}:{action:'mailUnbind',scope},'已解除邮箱绑定'),'确认解绑')
+function verifyCurrent(scope,x){
+ const setup=scope==='setup'
+ const data=setup?setupRequest(x,'mailSetupCode'):{action:'mailCode',scope,email:x.email.trim()}
+ requestVerification({...data,oldCode:x.oldCode.trim()},dlg.querySelector('footer .primary'),()=>{
+  confirmNew(scope,data)
+ })
+}
+function confirmNew(scope,data){
+ const setup=scope==='setup'
+ modal(setup?'更换发件配置':'更换管理员邮箱',verificationSteps(scope,2)+
+  '<p id="codeHint" role="status">'+(setup?'新发件服务已向 ':'验证码已发送至新邮箱 ')+esc(data.email)+(setup?' 发送验证码。':'。')+'</p>'+
+  codeInput(setup?'新发件服务验证码':'新邮箱验证码')+
+  '<p class="hint">验证码 10 分钟内有效。若未收到，请查看垃圾邮件或重新开始验证。</p>',
+  x=>post({...data,action:setup?'mailSetup':'mailBind',code:x.code.trim()},setup?'发件配置已更新':'管理员邮箱已更换'),
+  setup?'验证并启用':'确认更换')
+ allowRestart(scope)
+ dlg.querySelector('input').focus()
+}
+function removeEmail(token){
+ if(token)return modal('停止邮件通知','<p>管理员将暂停新申请提醒，仍可通过原邮箱找回密码。申请人将解除邮箱绑定。已有申请和预约不受影响。</p>',
+  ()=>post({action:'mailUnsubscribe',token},'已处理退订请求'),'确认退订')
+ modal('解除邮箱绑定','<p>解除后将不再收到审批结果邮件。已有申请和预约将保留。</p>',
+  ()=>post({action:'mailUnbind',scope:'applicant'},'已解除邮箱绑定'),'确认解绑')
 }
 function mailRoute(){
  const route=location.hash.slice(1)
@@ -478,10 +540,10 @@ function mailRoute(){
   const openSettings=()=>state.mail?.ready?mailPanel('admin'):setupSender()
   state.admin?openSettings():account('login',openSettings)
  }
- else if(/^unsubscribe=[0-9a-f-]{36}$/i.test(route))removeEmail(null,route.slice('unsubscribe='.length))
+ else if(/^unsubscribe=[0-9a-f-]{36}$/i.test(route))removeEmail(route.slice('unsubscribe='.length))
 }
 function help(){
- modal('预约帮助','<p>开放时段为北京时间 08:00 至 22:00。点击第一格和最后一格，即可选择连续时段。也可在申请表中调整时间。</p><p>个人申请获批后才会出现在日历上。管理员批准一份申请后，系统会驳回同时段的其他申请。开始前未获批准的申请会过期。</p><p>请使用提交申请时的浏览器查看「我的申请」。清除网站数据会丢失查询凭据。公共电脑上请勿填写敏感信息。</p><p>如需取消或修改，请联系管理员。管理员登录后可审批申请、设置仪器或修改密码。</p><p>在「我的申请」绑定收件邮箱可接收审批结果。管理员在「邮件通知」配置发件服务，并单独绑定新申请提醒邮箱。</p>')
+ modal('预约帮助','<p>开放时段为北京时间 08:00 至 22:00。点击第一格和最后一格，即可选择连续时段。也可在申请表中调整时间。</p><p>个人申请获批后才会出现在日历上。管理员批准一份申请后，系统会驳回同时段的其他申请。开始前未获批准的申请会过期。</p><p>请使用提交申请时的浏览器查看「我的申请」。清除网站数据会丢失查询凭据。公共电脑上请勿填写敏感信息。</p><p>如需取消或修改，请联系管理员。管理员登录后可审批申请、设置仪器或修改密码。</p><p>申请人可在「我的申请」绑定邮箱，接收审批结果，也可随时解除绑定。</p><p>管理员可在「邮件通知」绑定邮箱。暂停新申请提醒后，仍可用此邮箱找回密码。更换管理员邮箱或发件配置时，需先通过原邮箱验证。</p><p>忘记管理员密码时，请在登录页选择「忘记密码？」并用已绑定的管理员邮箱接收验证码。未绑定或无法收件，请联系站点维护者。</p>')
 }
 dlg.addEventListener('cancel',e=>{if(saving)e.preventDefault()})
 dlg.addEventListener('close',()=>{if(!dlg.open)dlg.replaceChildren()})

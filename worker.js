@@ -168,24 +168,31 @@ export default {async fetch(req,env){
   await env.mail.action(env.sender,x,admin,owner,token)
   return send({})
  }
- let error='',response={},events=[]
+ let error='',response={},events=[],resetProof
  function field(k,n,required=true){
   if(x[k]==null&&!required)return ''
   check(typeof x[k]==='string'&&x[k].length<=n&&(!required||x[k].trim()))
   return x[k].trim()
  }
+ if(a==='resetCode'){
+  check(env.mail,'邮件功能不可用')
+  env.mail.requestReset(env.sender,x.email)
+  return send({})
+ }
  if(a==='login'||a==='password'||a==='reset'){
-  check(!s.lock||Date.now()>s.lock,'尝试次数过多，请稍后再试')
-  if(a==='password')check(admin,'请先登录管理员账号')
   const reset=a==='reset'
-  if(reset)check(/^[a-f0-9]{64}$/i.test(env.RESET_SHA256||''),'未配置重置口令，请联系站点维护者')
+  if(a==='password')check(admin,'请先登录管理员账号')
+  if(reset){
+   check(env.mail&&typeof x.email==='string'&&typeof x.code==='string','请通过绑定邮箱获取验证码')
+   resetProof=env.mail.authorizeReset(x.email,x.code)
+  }else check(!s.lock||Date.now()>s.lock,'尝试次数过多，请稍后再试')
   const checkPassword=async password=>s.pass?await hash(password,s.salt)===s.pass:password==='admin'
-  const valid=reset?await digest(field('phrase',128))===env.RESET_SHA256.toLowerCase():await checkPassword(field('password',128))
-  if(!valid){
+  if(!reset&&!(await checkPassword(field('password',128)))){
    if(++s.fails>=8){s.lock=Date.now()+60000;s.fails=0}
-   error=reset?'重置口令不正确':'密码不正确'
+   error='密码不正确'
   }else{
    s.fails=0
+   delete s.lock
    if(a!=='login'){
     const p=field('newpass',128)
     check(p.length>=8&&!(await checkPassword(p)),'新密码至少 8 位，且需不同于原密码')
@@ -216,7 +223,10 @@ export default {async fetch(req,env){
   }
  }
  const write=db.prepare('INSERT INTO state VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data,rev=excluded.rev WHERE state.rev=?').bind((row?.rev||0)+1,JSON.stringify(s),row?.rev||0)
- const result=events.length&&env.mail?env.mail.commit(write,events):await write.run()
+ let result
+ if(resetProof||(!error&&a==='password'&&env.mail))result=env.mail.commitPassword(write,resetProof)
+ else if(events.length&&env.mail)result=env.mail.commit(write,events)
+ else result=await write.run()
  check(result.meta.changes,'排期刚刚发生变更，请刷新重试')
  return error?send(error,403):send(response)
  }catch(e){

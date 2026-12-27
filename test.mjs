@@ -134,13 +134,30 @@ assert.match(await admin({action:'password',password:'admin',newpass:'short'}),/
 assert.deepEqual(await admin({action:'password',password:login.password,newpass:p}),{})
 assert.equal((await admin()).usingDefault,false)
 assert.equal((await otherAdmin()).admin,false)
-const reset={action:'reset',phrase,newpass}
-assert.match(await visitor(reset),/维护者/)
+// The legacy phrase must stay disabled even if the old variable still exists.
 env.RESET_SHA256=createHash('sha256').update(phrase).digest('hex')
-assert.match(await visitor({...reset,phrase:'wrong'}),/口令不正确/)
+assert.match(await visitor({action:'reset',phrase,newpass}),/邮箱/)
+assert.equal((await admin()).admin,true)
+const email='admin@example.invalid'
+const messages=[]
+env.sender={status:()=>({ready:true}),send:async m=>messages.push(m)}
+const request={action:'resetCode',email}
+assert.deepEqual(await visitor(request),{})
+await new Promise(setImmediate)
+assert.equal(messages.length,0)
+const initial={scope:'admin',email}
+assert.deepEqual(await admin({...initial,action:'mailCode'}),{})
+const lastCode=()=>messages.at(-1).text.match(/\d{6}/)[0]
+assert.deepEqual(await admin({...initial,action:'mailBind',code:lastCode()}),{})
+assert.deepEqual(await visitor(request),{})
+await new Promise(setImmediate)
+assert.equal(messages.length,2)
+assert.equal(messages.at(-1).to,email)
+const reset={action:'reset',email,code:lastCode(),newpass}
 assert.match(await visitor({...reset,newpass:'short'}),/至少/)
 assert.match(await visitor({...reset,newpass:p}),/不同/)
 assert.deepEqual(await visitor(reset),{})
+assert.match(await visitor({...reset,newpass:p}),/失效/)
 assert.equal((await visitor()).admin,false)
 assert.equal((await admin()).admin,false)
 assert.equal((await read(admin,direct.id)).mine,true)
@@ -151,8 +168,7 @@ assert.match(await visitor(login),/密码/)
 assert.deepEqual(await admin({...login,password:newpass}),{})
 assert.deepEqual(await admin({action:'logout'}),{})
 assert.equal((await admin()).admin,false)
-for(let i=0;i<8;i++)assert.match(await visitor({...reset,phrase:'wrong'}),/口令不正确/)
-assert.match(await visitor(reset),/次数过多/)
+for(let i=0;i<8;i++)assert.match(await visitor(login),/密码不正确/)
 assert.match(await admin({...login,password:newpass}),/次数过多/)
 
 // Existing data keeps its password, old approved slots and cancellations.

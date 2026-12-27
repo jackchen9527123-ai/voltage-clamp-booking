@@ -261,6 +261,19 @@ body:has(dialog[open]){overflow:hidden}
 .mail-steps{font-size:14px;line-height:1.85;color:#505058;padding-left:20px}
 .mail-steps a{color:var(--action)}
 .bound{background:#e6f7ed;padding:12px;border-radius:11px;color:var(--green);margin:15px 0;overflow-wrap:anywhere}
+.mail-toggle{width:100%;min-height:44px;gap:10px;margin-bottom:12px;padding:5px 0;font-weight:500}
+.mail-toggle span{margin-left:auto;font-weight:400;font-size:13px;color:var(--muted)}
+.mail-toggle i{display:flex;border-radius:20px;width:50px;padding:2px;background:#dadade}
+.mail-toggle i:before{content:'';background:white;border-radius:50%;box-shadow:0 1px 3px #0002;width:27px;height:27px}
+.mail-toggle[aria-checked=true] i{background:#28b95e;justify-content:flex-end}
+.verification-steps{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--muted);margin-bottom:18px}
+.verification-steps span{display:flex;align-items:center;gap:6px}
+.verification-steps i{font-size:12px;font-weight:600;font-style:normal;display:grid;place-items:center;background:var(--soft);width:22px;height:22px;border-radius:50%}
+.verification-steps:before{content:'';flex:1;height:1px;background:var(--line)}
+.verification-steps span:first-child{order:-1}
+.verification-steps [aria-current]{color:var(--action);font-weight:600}
+.verification-steps [aria-current] i{background:var(--action);color:white}
+dialog input[readonly]{color:#62626c}
 .code-line{align-items:flex-end;gap:10px;margin-bottom:14px}
 .code-line label{margin:0}
 .code-line .secondary{color:var(--action);background:var(--tint);min-height:44px;padding-inline:14px}

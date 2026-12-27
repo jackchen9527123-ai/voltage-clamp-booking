@@ -20,11 +20,12 @@ function address(value){
 
 function message(job){
  const link=base+(job.owner==='admin'?'#review':'#mine')
+ const unsubscribe=job.owner==='admin'?'暂停新申请提醒（保留找回邮箱）':'取消此邮箱的订阅'
  const heading='电压钳预约 #'+job.booking+' · '+states[job.review]
  return {
   id:job.id,to:job.email,subject:heading,
   text:[heading,job.day+' '+clock(job.start)+' – '+clock(job.end)+'（北京时间）',
-   '查看详情 '+link,'取消此邮箱的订阅 '+base+'#unsubscribe='+job.token].join('\n\n')
+   '查看详情 '+link,unsubscribe+' '+base+'#unsubscribe='+job.token].join('\n\n')
  }
 }
 
@@ -33,6 +34,9 @@ export function createMail(db){
   PRAGMA foreign_keys=ON;
   CREATE TABLE IF NOT EXISTS mail_bindings (
    owner TEXT PRIMARY KEY, email TEXT NOT NULL, token TEXT UNIQUE NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS mail_paused (
+   owner TEXT PRIMARY KEY REFERENCES mail_bindings(owner) ON DELETE CASCADE
   );
   CREATE TABLE IF NOT EXISTS mail_codes (
    owner TEXT PRIMARY KEY, recipient TEXT NOT NULL, salt TEXT NOT NULL,
@@ -52,6 +56,13 @@ export function createMail(db){
  const run=(sql,...args)=>db.prepare(sql).run(...args)
  const get=(sql,...args)=>db.prepare(sql).get(...args)
  const binding=owner=>owner&&get('SELECT * FROM mail_bindings WHERE owner=?',owner)
+ const paused=()=>!!get("SELECT 1 FROM mail_paused WHERE owner='admin'")
+ function pauseAdmin(pause){
+  if(pause){
+   run("INSERT OR IGNORE INTO mail_paused VALUES('admin')")
+   run("DELETE FROM mail_outbox WHERE owner='admin'")
+  }else run("DELETE FROM mail_paused WHERE owner='admin'")
+ }
  function transaction(fn){
   db.exec('BEGIN IMMEDIATE')
   try{
@@ -82,7 +93,7 @@ export function createMail(db){
    })
    if(!job)return
    try{
-    await sender.send(message(job),()=>binding(job.owner)?.token===job.token)
+    await sender.send(message(job),()=>binding(job.owner)?.token===job.token&&(job.owner!=='admin'||!paused()))
    }catch{
     const delay=retries[job.attempts]
     run('UPDATE mail_outbox SET attempts=attempts+1,due=? WHERE id=?',delay?Date.now()+delay:null,job.id)
@@ -117,7 +128,7 @@ export function createMail(db){
    const result=write.run()
    if(result.meta.changes)for(const b of events){
     const owner=b.review==='pending'?'admin':b.ownerHash
-    if(!binding(owner))continue
+    if(!binding(owner)||(owner==='admin'&&paused()))continue
     run(`INSERT INTO mail_outbox(id,booking,review,owner,day,start,end,due)
      VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(booking,review) DO NOTHING`,
      randomUUID(),b.id,b.review,owner,b.day,b.start,b.end,Date.now())
@@ -132,99 +143,192 @@ export function createMail(db){
   const info=service?.status()
   const result={ready:!!info?.ready,admin:'',applicant:binding(owner)?.email||''}
   if(admin)Object.assign(result,{
-   admin:binding('admin')?.email||'',configurable:!!info?.configurable,
+   admin:binding('admin')?.email||'',paused:paused(),configurable:!!info?.configurable,
    pending:get('SELECT count(*) AS n FROM mail_outbox WHERE due IS NOT NULL').n,
    failed:get('SELECT count(*) AS n FROM mail_outbox WHERE due IS NULL').n
   })
   return result
  }
 
- async function requestCode(service,owner,email,challenge=''){
+ const invalidCode='验证码错误或已失效，请检查邮箱和验证码'
+ const resetOwner='admin-reset'
+ const oldOwner='admin-old'
+ const newOwner='admin-new'
+ const firstOwner='admin-first'
+ function clearAdminCodes(){
+  run("DELETE FROM mail_codes WHERE owner IN (?,?,?,?,?,?)",resetOwner,oldOwner,newOwner,firstOwner,'admin','emailjs-setup')
+ }
+
+ // Scope every code to a purpose, a recipient and the current authorization.
+ // Return false instead of throwing inside a transaction so failed attempts persist.
+ function verify(owner,email,code,challenge){
+  const saved=get('SELECT * FROM mail_codes WHERE owner=?',owner)
+  if(!saved||saved.expires<=Date.now()||saved.mistakes>=5||saved.recipient!==sha(email))return false
+  if(typeof code!=='string'||!/^\d{6}$/.test(code)||
+     !timingSafeEqual(saved.proof,scryptSync(code+challenge,saved.salt,32))){
+   run('UPDATE mail_codes SET mistakes=mistakes+1 WHERE owner=?',owner)
+   return false
+  }
+  return saved.salt
+ }
+
+ async function requestCode(service,owner,email,opts={}){
   check(service?.status().ready,'邮件服务尚未配置，请联系管理员')
+  const {challenge='',purpose='邮箱验证',intro='',previous}=opts
   const now=Date.now(),recipient=sha(email),salt=randomUUID()
   const code=String(randomInt(1_000_000)).padStart(6,'0')
-  transaction(()=>{
+  const issued=transaction(()=>{
    run('DELETE FROM mail_requests WHERE sent<=?',now-1440*minute)
    run('DELETE FROM mail_codes WHERE expires<=?',now)
+   if(previous){
+    if(!verify(oldOwner,previous.email,previous.code,previous.challenge))return false
+    run('DELETE FROM mail_codes WHERE owner=?',oldOwner)
+   }
    check(get('SELECT count(*) AS n FROM mail_requests').n<75,'今日验证码发送次数已达上限，请稍后再试')
-   const rate=get('SELECT max(sent) AS last,count(*) AS n FROM mail_requests WHERE (owner=? OR recipient=?) AND sent>?',owner,recipient,now-60*minute)
+   // Approval, confirmation and recovery can legitimately go to the same
+   // mailbox back-to-back. Applicant limits remain per browser AND address.
+   const rate=[oldOwner,newOwner,firstOwner,resetOwner].includes(owner)
+    ?get('SELECT max(sent) AS last,count(*) AS n FROM mail_requests WHERE owner=? AND sent>?',owner,now-60*minute)
+    :get('SELECT max(sent) AS last,count(*) AS n FROM mail_requests WHERE (owner=? OR recipient=?) AND sent>?',owner,recipient,now-60*minute)
    check(!rate.last||rate.last<=now-minute,'发送过于频繁，请等待 60 秒再试')
    check(rate.n<5,'验证码发送次数过多，请一小时后再试')
    run('INSERT INTO mail_requests VALUES(?,?,?)',owner,recipient,now)
+   if(owner===oldOwner)run('DELETE FROM mail_codes WHERE owner=?',newOwner)
    run('INSERT OR REPLACE INTO mail_codes(owner,recipient,salt,proof,expires) VALUES(?,?,?,?,?)',
     owner,recipient,salt,scryptSync(code+challenge,salt,32),now+10*minute)
+   return true
   })
+  check(issued,invalidCode)
   try{
-   await service.send({id:randomUUID(),to:email,subject:'电压钳预约系统 · 邮箱验证',
-    text:'邮箱验证码为 '+code+'，10 分钟内有效。请勿转发。如非本人操作，请忽略此邮件。'})
+   await service.send({id:randomUUID(),to:email,subject:'电压钳预约系统 · '+purpose,
+    text:(purpose==='邮箱验证'?'邮箱':purpose)+'验证码为 '+code+'，10 分钟内有效。'+intro+'请勿转发。如非本人操作，请忽略此邮件。'})
   }catch(e){
    run('DELETE FROM mail_codes WHERE owner=? AND salt=?',owner,salt)
-   if(challenge&&e instanceof MailSetupError)throw e
+   if(opts.setup&&e instanceof MailSetupError)throw e
    throw new Error('验证码发送失败，请稍后重试或联系管理员检查邮件服务')
   }
  }
 
- function bind(owner,email,code,challenge='',candidate=null){
-  const target=candidate?'admin':owner
-  const verified=transaction(()=>{
-   const saved=get('SELECT * FROM mail_codes WHERE owner=?',owner)
-   if(!saved||saved.expires<=Date.now()||saved.mistakes>=5)return false
-   if(typeof code!=='string'||!/^\d{6}$/.test(code)||saved.recipient!==sha(email)
-      ||!timingSafeEqual(saved.proof,scryptSync(code+challenge,saved.salt,32))){
-    run('UPDATE mail_codes SET mistakes=mistakes+1 WHERE owner=?',owner)
-    return false
+ // Never accept a destination supplied by a visitor. Do not disclose whether
+ // an address is bound, or make visitors wait only for matching SMTP requests.
+ function requestReset(service,value){
+  const email=address(value)
+  check(service?.status().ready,'邮件服务尚未配置，请联系站点维护者')
+  setImmediate(()=>{
+   if(!db.isOpen)return
+   const current=binding('admin')
+   if(current?.email!==email)return
+   requestCode(service,resetOwner,current.email,{
+    purpose:'重置管理员密码',challenge:sha('reset:'+current.token),
+    intro:'此验证码可用于重置管理员密码。'
+   }).catch(()=>console.warn('管理员找回邮件未发出，请检查发送频率或邮件服务'))
+  })
+ }
+ function authorizeReset(value,code){
+  const email=address(value)
+  const current=binding('admin')
+  const salt=current?.email===email&&transaction(()=>verify(resetOwner,email,code,sha('reset:'+current.token)))
+  check(salt,invalidCode)
+  return {salt,token:current.token}
+ }
+ // The async password hash can race a second reset, a new OTP or mailbox
+ // replacement. Recheck and consume the proof in the same commit as the state.
+ function commitPassword(write,proof){
+  return transaction(()=>{
+   if(proof){
+    const code=get('SELECT * FROM mail_codes WHERE owner=?',resetOwner)
+    check(code?.salt===proof.salt&&code.expires>Date.now()&&code.mistakes<5&&
+          binding('admin')?.token===proof.token,invalidCode)
    }
-   run('DELETE FROM mail_codes WHERE owner=?',owner)
+   const result=write.run()
+   if(result.meta.changes)clearAdminCodes()
+   return result
+  })
+ }
+
+ function bind(owner,target,email,code,challenge='',candidate=null){
+  const verified=transaction(()=>{
+   if(!verify(owner,email,code,challenge))return false
+   if(target==='admin')clearAdminCodes()
+   else run('DELETE FROM mail_codes WHERE owner=?',owner)
    if(binding(target)?.email!==email){
-    // ON DELETE CASCADE removes retries for the old recipient.
+    // Cancel old-address retries and invalidate old unsubscribe tokens.
     run('DELETE FROM mail_bindings WHERE owner=?',target)
     run('INSERT INTO mail_bindings VALUES(?,?,?)',target,email,randomUUID())
    }
-   if(candidate){
-    run("DELETE FROM mail_codes WHERE owner='admin'")
-    candidate.save()
-   }
+   if(candidate)candidate.save()
    return true
   })
-  check(verified,'验证码错误或已失效，请检查邮箱和验证码')
+  check(verified,invalidCode)
+ }
+
+ function adminBinding(service,x,session,setup){
+  const current=binding('admin')
+  if(setup)check(x.provider==='emailjs','发件服务已更新，请刷新页面后配置 EmailJS')
+  const email=address(x.email)
+  let candidate=null
+  if(setup){
+   check(service?.status().configurable,'当前不允许通过网页设置邮件服务')
+   check(!current||email===current.email,'请先在管理员邮件通知中验证并更换邮箱')
+   candidate=service.prepare({serviceId:x.serviceId,templateId:x.templateId,publicKey:x.publicKey,privateKey:x.privateKey})
+  }else check(current?.email!==email,'请填写不同于原邮箱的新地址')
+  const destination=current?newOwner:firstOwner
+  const scope=sha(JSON.stringify([session,current?.token||null,email,
+   setup?[x.serviceId,x.templateId,x.publicKey,x.privateKey]:'change']))
+  // The original proof always travels through the currently trusted sender.
+  if(x.action==='mailOldCode'||x.action==='mailSetupOldCode'){
+   check(current,'请先绑定管理员邮箱')
+   return requestCode(service,oldOwner,current.email,{
+    challenge:'old:'+scope,purpose:setup?'更换发件配置':'更换管理员邮箱',
+    intro:setup?'请确认您正在更换发件配置。':'请确认您要将管理员邮箱更换为 '+email+'。'
+   })
+  }
+  if(x.action==='mailCode'||x.action==='mailSetupCode'){
+   return requestCode(candidate||service,destination,email,{
+    challenge:'new:'+scope,setup,purpose:setup?'验证发件配置':'绑定管理员邮箱',
+    previous:current&&{email:current.email,code:x.oldCode,challenge:'old:'+scope}
+   })
+  }
+  bind(destination,'admin',email,x.code,'new:'+scope,candidate)
+  wake()
  }
 
  async function action(service,x,admin,applicant,session){
   if(x.action==='mailUnsubscribe'){
    check(typeof x.token==='string'&&x.token.length===36,'退订链接无效')
-   run('DELETE FROM mail_bindings WHERE token=?',x.token)
+   transaction(()=>{
+    if(binding('admin')?.token===x.token)pauseAdmin(true)
+    else run("DELETE FROM mail_bindings WHERE token=? AND owner<>'admin'",x.token)
+   })
    return
   }
-  if(x.action==='mailSetup'||x.action==='mailSetupCode'||x.action==='mailRetry'){
+  if(x.action==='mailRetry'){
    check(admin,'请先登录管理员账号')
-   if(x.action!=='mailRetry'){
-    check(service?.status().configurable,'当前不允许通过网页设置邮件服务')
-    check(x.provider==='emailjs','发件服务已更新，请刷新页面后配置 EmailJS')
-    const email=address(x.email)
-    const {serviceId,templateId,publicKey,privateKey}=x
-    const candidate=service.prepare({serviceId,templateId,publicKey,privateKey})
-    // Require the same credentials and logged-in session that delivered the code.
-    const challenge=sha(JSON.stringify([session,serviceId,templateId,publicKey,privateKey]))
-    if(x.action==='mailSetupCode')return requestCode(candidate,'emailjs-setup',email,challenge)
-    bind('emailjs-setup',email,x.code,challenge,candidate)
-   }else{
-    check(service?.status().ready,'请先配置邮件服务')
-    run('UPDATE mail_outbox SET attempts=0,due=? WHERE due IS NULL',Date.now())
-   }
+   check(service?.status().ready,'请先配置邮件服务')
+   run('UPDATE mail_outbox SET attempts=0,due=? WHERE due IS NULL',Date.now())
    wake()
    return
   }
-  check(x.scope==='admin'||x.scope==='applicant','请选择绑定身份')
-  if(x.scope==='admin')check(admin,'请先登录管理员账号')
-  const owner=x.scope==='admin'?'admin':applicant
-  check(owner,'请在提交预约的浏览器中操作')
-  if(x.action==='mailCode')return requestCode(service,owner,address(x.email))
-  if(x.action==='mailBind')return bind(owner,address(x.email),x.code)
+  const setup=['mailSetup','mailSetupCode','mailSetupOldCode'].includes(x.action)
+  if(setup||x.scope==='admin'){
+   check(admin,'请先登录管理员账号')
+   if(x.action==='mailPause'){
+    check(typeof x.paused==='boolean'&&binding('admin'),'请先绑定管理员邮箱')
+    transaction(()=>pauseAdmin(x.paused))
+    return
+   }
+   check(setup||['mailOldCode','mailCode','mailBind'].includes(x.action),'管理员邮箱仅可验证后更换，不能直接解绑')
+   return adminBinding(service,x,session,setup)
+  }
+  check(x.scope==='applicant','请选择绑定身份')
+  check(applicant,'请在提交预约的浏览器中操作')
+  if(x.action==='mailCode')return requestCode(service,applicant,address(x.email))
+  if(x.action==='mailBind')return bind(applicant,applicant,address(x.email),x.code)
   check(x.action==='mailUnbind','操作无效')
   transaction(()=>{
-   run('DELETE FROM mail_bindings WHERE owner=?',owner)
-   run('DELETE FROM mail_codes WHERE owner=?',owner)
+   run('DELETE FROM mail_bindings WHERE owner=?',applicant)
+   run('DELETE FROM mail_codes WHERE owner=?',applicant)
   })
  }
- return {start,stop,drain,commit,status,action}
+ return {start,stop,drain,commit,status,action,requestReset,authorizeReset,commitPassword}
 }

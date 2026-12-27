@@ -5,7 +5,7 @@
   "engines": { "node": ">=24" },
   "scripts": {
     "build": "node build.mjs",
-    "test": "node test.mjs && node test-server.mjs && node test-mail.mjs && node test-sender.mjs",
+    "test": "node test.mjs && node test-server.mjs && node test-mail.mjs && node test-sender.mjs && node test-recovery.mjs",
     "start": "node server.mjs"
   }
 }

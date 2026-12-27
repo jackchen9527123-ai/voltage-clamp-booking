@@ -2,7 +2,6 @@ services:
   booking:
     build: .
     environment:
-      - RESET_SHA256
       - MAIL_SETTINGS_KEY
       - EMAILJS_SERVICE_ID
       - EMAILJS_TEMPLATE_ID
