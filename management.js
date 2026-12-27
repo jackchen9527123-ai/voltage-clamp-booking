@@ -106,6 +106,7 @@ function managedBookings(user,term){
   (user.disabled?'解除禁用':'禁用用户')+'</button></div>'+
   (user.disabled?'<div class="managed-block">'+blockDetails(user)+
    '<button type="button" class="link" id="editBlock">'+icon('edit')+'修改禁用设置</button></div>':'')+
+  '<button type="button" class="menu" id="blockHistory">'+icon('history')+'禁用历史'+icon('right')+'</button>'+
   '<div class="managed-head"><b>预约记录 · '+bookings.length+'</b></div>'
  const rows=bookings.map(b=>'<button type="button" class="directory-row">'+
   '<span><b>'+esc(b.day)+'　'+times(b)+'</b><small>'+esc(b.person)+' · #'+b.id+'</small></span>'+
@@ -115,6 +116,7 @@ function managedBookings(user,term){
  managementBack('用户管理',()=>manageUsers(term))
  $('#resetUser').onclick=()=>confirmUserReset(user,term)
  $('#toggleUser').onclick=()=>confirmBookingAccess(user,term)
+ $('#blockHistory').onclick=()=>managedBlockHistory(user,term)
  if(user.disabled)$('#editBlock').onclick=()=>confirmBookingAccess(user,term,true)
  watchDirectoryExpiry([user],users=>{
   const current=users.find(u=>u.username===user.username)
@@ -129,6 +131,45 @@ function managedBookings(user,term){
    managementBack('用户详情',()=>managedBookings(user,term))
   }
  })
+}
+
+function blockEntry({status,reason,since,expires,releasedAt}){
+ const stamp=ms=>new Date(ms+28800000).toISOString().slice(0,19).replace('T',' ')
+ const active=status==='active'
+ const label=active?'禁用中':status==='manual'?'手动解除':'到期自动解除'
+ const end=active?(expires==null?'由管理员手动解除':stamp(expires)):stamp(releasedAt)
+ return '<li class="block-entry"><span class="badge '+(active?'rejected':'approved')+'">'+label+'</span>'+
+  '<dl><dt>禁用原因</dt><dd>'+esc(reason||'管理员未填写')+'</dd>'+
+  '<dt>禁用时间</dt><dd>'+stamp(since)+'</dd>'+
+  '<dt>'+(active&&expires!=null?'预计解除时间':'解除时间')+'</dt><dd>'+end+'</dd></dl></li>'
+}
+
+async function managedBlockHistory(user,term){
+ if(!state?.admin)return
+ modal('禁用历史','<div class="directory block-history" role="status">正在加载禁用历史…</div>')
+ const panel=$('.block-history')
+ const active=()=>panel.isConnected&&dlg.open&&state?.admin
+ const reload=()=>managedBlockHistory(user,term)
+ managementBack('用户详情',()=>managedBookings(user,term))
+ try{
+  const {history}=await requestAction({action:'adminBlockHistory',username:user.username})
+  if(!active())return
+  const current=history.find(row=>row.status==='active')
+  user={...user,disabled:!!current,disabledReason:current?.reason,disabledUntil:current?.expires}
+  panel.removeAttribute('role')
+  panel.innerHTML=managedProfile(user)+
+   '<div class="managed-head"><small>共 '+history.length+' 条 · 北京时间</small>'+
+   '<button type="button" class="link">'+icon('refresh')+'刷新</button></div>'+
+   (history.length?'<ol>'+history.map(blockEntry).join('')+'</ol>':'<p class="directory-empty">暂无禁用记录</p>')
+  panel.querySelector('button').onclick=reload
+  watchDirectoryExpiry([user],reload)
+ }catch(e){
+  if(!active())return
+  panel.innerHTML='禁用历史加载失败。<button type="button" class="link">重试</button>'
+  panel.querySelector('button').onclick=reload
+  $('#error').textContent=e.message
+  await refresh(false)
+ }
 }
 
 function confirmBookingAccess(user,term,editing=false){

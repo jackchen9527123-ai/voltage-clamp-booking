@@ -287,9 +287,10 @@ export default {async fetch(req,env){
   check(admin,'请先登录管理员账号')
   return send(env.accounts.setDisabled(x.username,x.disabled,row.rev,s.sessions[token],x))
  }
- if(a==='adminUsers'){
+ if(a==='adminUsers'||a==='adminBlockHistory'){
   check(admin&&s.sessions[token]>Date.now()&&(await db.prepare('SELECT rev FROM state WHERE id=1').first())?.rev===row.rev,
     '请先登录管理员账号或刷新后重试')
+  if(a==='adminBlockHistory')return send({history:env.accounts.blockHistory(x.username)})
   return send({users:env.accounts.list(s.bookings)})
  }
  if(a==='bookingPhone'){

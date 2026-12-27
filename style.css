@@ -442,6 +442,16 @@ input[readonly]{color:#525260;background:#f7f7fa}
 .managed-block{margin-bottom:8px;padding:10px 14px 4px;background:#fff3de;color:#824600;border-radius:12px}
 .managed-block .link{font-size:14px;font-weight:550;min-height:40px;padding-inline:0;gap:5px}
 .managed-block .link svg{width:16px;height:16px}
+#blockHistory{font-weight:550;gap:9px;margin-bottom:6px}
+.block-history .link svg{width:16px;height:16px}
+.block-history ol{list-style:none;margin:0;padding:0}
+.block-entry{border-top:1px solid var(--line);padding:15px 0}
+.block-entry:last-child{padding-bottom:0}
+.block-entry dl{display:grid;grid-template-columns:6em minmax(0,1fr);gap:6px 14px;font-size:14px;font-variant-numeric:tabular-nums;margin-top:10px}
+.block-entry dd{text-align:left;white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:360px){
+ .block-entry dl{font-size:13px;column-gap:9px}
+}
 .block-form [hidden]{display:none}
 .block-form input[type=datetime-local]{max-width:100%;appearance:none;line-height:24px}
 .block-form #blockPreview{margin-top:-8px;color:#525260;font-variant-numeric:tabular-nums}

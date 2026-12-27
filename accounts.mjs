@@ -51,6 +51,12 @@ export function createAccounts(db){
       owner TEXT PRIMARY KEY NOT NULL REFERENCES accounts(owner) ON DELETE CASCADE,
       since INTEGER NOT NULL, reason TEXT NOT NULL DEFAULT '', expires INTEGER
     );
+    CREATE TABLE IF NOT EXISTS booking_block_history (
+      id INTEGER PRIMARY KEY,
+      owner TEXT NOT NULL REFERENCES accounts(owner),
+      since INTEGER NOT NULL, reason TEXT NOT NULL, expires INTEGER, released INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS block_history_owner ON booking_block_history(owner,since DESC,id DESC);
     CREATE INDEX IF NOT EXISTS account_session_owner ON account_sessions(owner);
     CREATE INDEX IF NOT EXISTS account_session_expiry ON account_sessions(expires);
   `)
@@ -68,7 +74,7 @@ export function createAccounts(db){
     FROM accounts a LEFT JOIN booking_blocks b ON b.owner=a.owner AND ${active}`
   const byName=name=>get(summary+' WHERE a.folded=?',Date.now(),normalize(name).toLowerCase())
   const byOwner=owner=>owner&&get(summary+' WHERE a.owner=?',Date.now(),owner)
-  const block=owner=>owner&&get('SELECT reason,expires FROM booking_blocks WHERE owner=? AND '+active,owner,Date.now())
+  const block=(owner,now=Date.now())=>owner&&get('SELECT reason,expires FROM booking_blocks WHERE owner=? AND '+active,owner,now)
   const isDisabled=owner=>!!block(owner)
   const permission=row=>row?.reason!=null
     ?{disabled:true,disabledReason:row.reason,disabledUntil:row.expires}
@@ -105,6 +111,32 @@ export function createAccounts(db){
       .map(row=>({username:row.username,phone:row.phone,...permission(row),bookingCount:counts.get(row.owner)||0}))
   }
 
+  // The latest block may already have expired. Include it in the same read as
+  // archived periods, without requiring any background jobs or writes on expiry.
+  function blockHistory(username){
+    const account=byName(username)
+    check(account,'找不到该注册用户，请刷新后重试')
+    return db.prepare(`
+      SELECT since,reason,expires,released AS releasedAt FROM (
+        SELECT since,reason,expires,CASE WHEN expires<=? THEN expires END AS released,
+          1 AS latest,0 AS id FROM booking_blocks WHERE owner=?
+        UNION ALL
+        SELECT since,reason,expires,released,0 AS latest,id FROM booking_block_history WHERE owner=?
+      ) ORDER BY since DESC,latest DESC,id DESC
+    `).all(Date.now(),account.owner,account.owner).map(row=>({
+      ...row,status:row.releasedAt===null?'active':row.releasedAt===row.expires?'expired':'manual'
+    }))
+  }
+
+  // Archive and remove the latest row in the caller's transaction. Late requests
+  // must record the actual deadline, not the time of the next admin action.
+  function archiveBlock(owner,now){
+    run(`INSERT INTO booking_block_history(owner,since,reason,expires,released)
+      SELECT owner,since,reason,expires,CASE WHEN expires<=? THEN expires ELSE ? END
+      FROM booking_blocks WHERE owner=?`,now,now,owner)
+    run('DELETE FROM booking_blocks WHERE owner=?',owner)
+  }
+
   // Only booking permission changes. Never remove sessions, reservations or reports.
   function setDisabled(username,disabled,rev,adminExpires,{disabledReason='',disabledUntil=null,editing=false}={}){
     check(typeof disabled==='boolean','请选择有效的禁用状态')
@@ -117,7 +149,7 @@ export function createAccounts(db){
       check(account,'找不到该注册用户，请刷新后重试')
       const {owner}=account
       if(!disabled){
-        run('DELETE FROM booking_blocks WHERE owner=?',owner)
+        archiveBlock(owner,now)
         return {disabled:false}
       }
       check(typeof disabledReason==='string'&&disabledReason.trim().length<=200&&!disabledReason.includes('\0'),
@@ -125,16 +157,15 @@ export function createAccounts(db){
       const reason=disabledReason.trim()
       check(disabledUntil===null||(Number.isSafeInteger(disabledUntil)&&disabledUntil>now&&disabledUntil<=lastExpiry),
         '解除时间须晚于当前时间，请重新选择')
-      const current=block(owner)
+      const current=block(owner,now)
       if(editing){
         check(current,'该账号已解除禁用，请刷新用户列表')
         run('UPDATE booking_blocks SET reason=?,expires=? WHERE owner=?',reason,disabledUntil,owner)
       }else if(current){
         check(current.reason===reason&&current.expires===disabledUntil,'该账号已被禁用，请刷新后修改禁用设置')
       }else{
-        run(`INSERT INTO booking_blocks(owner,since,reason,expires) VALUES(?,?,?,?)
-          ON CONFLICT(owner) DO UPDATE SET since=excluded.since,reason=excluded.reason,expires=excluded.expires`,
-          owner,now,reason,disabledUntil)
+        archiveBlock(owner,now)
+        run('INSERT INTO booking_blocks(owner,since,reason,expires) VALUES(?,?,?,?)',owner,now,reason,disabledUntil)
       }
       return access(owner)
     })
@@ -235,5 +266,5 @@ export function createAccounts(db){
       return issue(row.owner,token)
     })
   }
-  return {session,byName,byOwner,logout,authenticate,list,resetUser,isDisabled,access,setDisabled}
+  return {session,byName,byOwner,logout,authenticate,list,resetUser,isDisabled,access,setDisabled,blockHistory}
 }
