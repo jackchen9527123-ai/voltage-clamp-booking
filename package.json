@@ -2,10 +2,15 @@
   "name": "voltage-clamp-booking",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=24" },
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "build": "node build.mjs",
-    "test": "node test.mjs && node test-server.mjs && node test-mail.mjs && node test-sender.mjs && node test-recovery.mjs && node test-export.mjs && node test-export-api.mjs && node test-quota.mjs && node test-public-contact.mjs",
+    "test": "node test.mjs && node test-server.mjs && node test-mail.mjs && node test-sender.mjs && node test-recovery.mjs && node test-export.mjs && node test-export-api.mjs && node test-quota.mjs && node test-public-contact.mjs && node test-feedback.mjs",
     "start": "node server.mjs"
+  },
+  "dependencies": {
+    "sharp": "0.35.6"
   }
 }

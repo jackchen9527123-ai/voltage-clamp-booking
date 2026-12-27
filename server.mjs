@@ -23,14 +23,17 @@ const server=createServer(async(req,res)=>{
   }
   try{
     const url=new URL(req.url,'http://localhost')
-    if(!['/','/api'].includes(url.pathname))return fail(404,'地址不存在')
-    if(req.method!=='GET'&&!(url.pathname==='/api'&&req.method==='POST'))return fail(405,'请求方式错误')
+    const feedback=url.pathname==='/api/feedback'
+    if(!feedback&&!['/','/api'].includes(url.pathname))return fail(404,'地址不存在')
+    if(feedback?req.method!=='POST':req.method!=='GET'&&!(url.pathname==='/api'&&req.method==='POST'))return fail(405,'请求方式错误')
     if(req.method==='POST'&&req.headers.origin&&new URL(req.headers.origin).host!==req.headers.host)return fail(403,'请通过本站提交')
+    const limit=feedback?450000:12000
+    if(feedback&&Number(req.headers['content-length'])>=limit)return fail(413,'照片过大，请重新选择')
     let bytes=0
     const parts=[]
     for await(const part of req){
       bytes+=part.length
-      if(bytes>=12000)return fail(413,'请求过长')
+      if(bytes>=limit)return fail(413,feedback?'照片过大，请重新选择':'请求过长')
       parts.push(part)
     }
     const request=new Request(url,{method:req.method,headers:req.headers,body:bytes?Buffer.concat(parts):undefined})

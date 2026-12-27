@@ -1,15 +1,17 @@
 import {fork} from 'node:child_process'
 import {once} from 'node:events'
 import {createHash} from 'node:crypto'
-import {existsSync,mkdtempSync,readFileSync,renameSync,rmSync,statSync} from 'node:fs'
+import {syncBuiltinESMExports} from 'node:module'
+import {mock} from 'node:test'
+import fs,{existsSync,mkdtempSync,readFileSync,renameSync,rmSync,statSync} from 'node:fs'
 import {DatabaseSync} from 'node:sqlite'
 import assert from 'node:assert/strict'
 import {connect} from './database.mjs'
 const temp=mkdtempSync('./data-test-')
 const source=temp+'/bookings.sqlite'
-const previousSuffixes=['.pre-mailjet.bak','.pre-emailjs.bak','.pre-email-recovery.bak','.pre-booking-contact.bak']
+const previousSuffixes=['.pre-mailjet.bak','.pre-emailjs.bak','.pre-email-recovery.bak','.pre-booking-contact.bak','.pre-mail-quota.bak']
 const previousSnapshots=previousSuffixes.map(s=>source+s)
-const suffix='.pre-mail-quota.bak'
+const suffix='.pre-feedback.bak'
 const snapshot=source+suffix
 const quotaTables=['mail_usage','mail_quota_state']
 const email='admin@example.invalid'
@@ -25,7 +27,10 @@ function inspect(file){
     const paused=table.get('mail_paused')?db.prepare('SELECT owner FROM mail_paused ORDER BY owner').all():null
     const quota=quotaTables.filter(name=>table.get(name))
     const queue=table.get('mail_outbox')?db.prepare('SELECT * FROM mail_outbox ORDER BY rowid').all():null
-    return {...row,bindings,paused,queue,quota}
+    const usage=table.get('mail_usage')?db.prepare('SELECT * FROM mail_usage ORDER BY day').all():null
+    const cycle=table.get('mail_quota_state')?db.prepare('SELECT * FROM mail_quota_state').get():null
+    const feedback=table.get('booking_feedback')?db.prepare('SELECT count(*) AS n FROM booking_feedback').get().n:null
+    return {...row,bindings,paused,queue,quota,usage,cycle,feedback}
   }finally{db.close()}
 }
 function fingerprint(file){
@@ -44,6 +49,7 @@ function checkLegacyUpgrade({rev,data}){
   assert.deepEqual(inspect(legacy+suffix),before)
   assert.deepEqual(inspect(legacy).bindings,[])
   assert.deepEqual(inspect(legacy).quota,quotaTables)
+  assert.equal(inspect(legacy).feedback,0)
   for(const previous of previousSuffixes)assert.ok(!existsSync(legacy+previous))
 }
 function checkFailedUpgrade(){
@@ -68,6 +74,51 @@ function checkFailedUpgrade(){
   assert.throws(()=>connect(invalid),{message:'Invalid booking state'})
   assert.equal(fingerprint(invalid),before)
   assert.equal(fingerprint(invalid+suffix),hash)
+}
+function checkFeedbackStorage(file){
+ const photo=Uint8Array.from([255,216,24,42,0,255,217])
+ const submittedAt=Date.now(),note='模拟异常记录'
+ let env=connect(file)
+ const state=()=>env.DB.prepare('SELECT * FROM state').first()
+ const report={normal:false,submittedAt,note,photo}
+ try{
+   const data=JSON.stringify({bookings:[{id:1},{id:2}],devices:[],sessions:{}})
+   env.DB.prepare('INSERT INTO state VALUES(1,3,?)').bind(data).run()
+   const original=state()
+   const {feedback}=env
+   assert.equal(feedback.insert(1,false,note,submittedAt,photo,2),false)
+   assert.equal(feedback.get(1),undefined)
+   assert.equal(feedback.summary().size,0)
+   if(file!==':memory:'){
+     const lowSpace=mock.method(fs,'statfsSync',()=>({bavail:6144,bsize:4096}))
+     syncBuiltinESMExports()
+     try{
+       assert.throws(()=>feedback.insert(1,false,note,submittedAt,photo,3),/空间不足/)
+       assert.equal(feedback.get(1),undefined)
+     }finally{
+       lowSpace.mock.restore()
+       syncBuiltinESMExports()
+     }
+   }
+   assert.equal(feedback.insert(1,false,note,submittedAt,photo,3),true)
+   assert.equal(feedback.insert(1,true,'',submittedAt+1,photo,3),false)
+   assert.equal(feedback.insert(2,true,'',submittedAt+2,photo,3),true)
+   assert.deepEqual(feedback.summary(),new Map([
+     [1,{normal:false,submittedAt}],[2,{normal:true,submittedAt:submittedAt+2}]
+   ]))
+   assert.deepEqual(feedback.get(1),report)
+   assert.deepEqual(state(),original)
+ }finally{env.DB.close()}
+ if(file!==':memory:'){
+   env=connect(file)
+   try{
+     assert.equal(env.feedback.summary().size,2)
+     assert.deepEqual(env.feedback.get(1),report)
+     assert.equal(state().rev,3)
+     // Fresh installations must never copy the accumulated photos on restart.
+     assert.ok(!existsSync(file+suffix))
+   }finally{env.DB.close()}
+ }
 }
 const phrase=crypto.randomUUID()
 const resetHash=createHash('sha256').update(phrase).digest('hex')
@@ -102,6 +153,8 @@ async function api(data,key){
 }
 try{
  checkFailedUpgrade()
+ checkFeedbackStorage(':memory:')
+ checkFeedbackStorage(temp+'/feedback.sqlite')
  await start()
  const page=await (await fetch(base)).text()
  assert.ok(!page.includes('激活码')&&page.includes('管理员登录'))
@@ -132,7 +185,8 @@ try{
  const existing=new DatabaseSync(source)
  try{
    // Restore the previous release's schema in this synthetic database.
-   for(const table of quotaTables)existing.exec('DROP TABLE '+table)
+   existing.exec("DROP TABLE booking_feedback; INSERT INTO mail_usage VALUES('2026-12-27',7)")
+   existing.prepare('UPDATE mail_quota_state SET synced=?,attempted=? WHERE id=1').run(123,122)
    const bind=existing.prepare('INSERT INTO mail_bindings(owner,email,token) VALUES(?,?,?)')
    bind.run('admin',email,adminToken)
    const applicant=createHash('sha256').update('booking:'+key).digest('hex')
@@ -155,9 +209,12 @@ try{
  assert.equal(backup.bindings.length,2)
  assert.deepEqual(backup.paused.map(p=>p.owner),['admin'])
  assert.equal(backup.queue.length,1)
- assert.deepEqual(backup.quota,[])
+ assert.deepEqual(backup.quota,quotaTables)
+ assert.equal(backup.usage[0].used,7)
+ assert.equal(backup.cycle.synced,123)
+ assert.equal(backup.feedback,null)
  assert.deepEqual(backup,before)
- assert.deepEqual(inspect(source),{...before,quota:quotaTables})
+ assert.deepEqual(inspect(source),{...before,feedback:0})
  const originalBackup=fingerprint(snapshot)
  const state=await api()
  assert.equal(state.mail.admin,'')
@@ -184,7 +241,7 @@ try{
  // An existing unsubscribe link now pauses alerts without deleting recovery access.
  assert.deepEqual(await api({action:'mailUnsubscribe',token:adminToken}),{})
  await stop()
- assert.match(log,/^PRE_MAIL_QUOTA_BACKUP_OK ADMIN_BOUND=true BOOKINGS=2$/m)
+ assert.match(log,/^PRE_FEEDBACK_BACKUP_OK ADMIN_BOUND=true BOOKINGS=2$/m)
  for(const value of [email,'applicant@example.invalid',adminToken,phrase,resetHash,key,booking.phone,booking.person,booking.note])assert.ok(!log.includes(value))
  await start()
  const approved=(await api()).bookings[0]
@@ -216,7 +273,7 @@ try{
  assert.equal((await api()).admin,true)
  assert.match(await api({action:'cancel',id:approved.id},key),/登录/)
  await stop()
- assert.doesNotMatch(log,/PRE_MAIL_QUOTA_BACKUP_OK/)
+ assert.doesNotMatch(log,/PRE_FEEDBACK_BACKUP_OK/)
  cookie=''
  await start()
  assert.match(await api({action:'login',password:reset.newpass}),/密码不正确/)
@@ -237,7 +294,7 @@ try{
  assert.deepEqual(inspect(source).bindings,before.bindings)
  assert.ok(inspect(source).rev>backup.rev)
  assert.equal(statSync(snapshot).mode&0o777,0o600)
- console.log('HTTP, legacy reset rejection, SQLite persistence and snapshot checks passed')
+ console.log('HTTP, legacy reset rejection, feedback storage, SQLite persistence and snapshot checks passed')
 }finally{
  await stop()
  rmSync(temp,{recursive:true})

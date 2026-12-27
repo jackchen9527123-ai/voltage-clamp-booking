@@ -1,6 +1,6 @@
 import {createMail} from './mail.mjs'
 import {DatabaseSync} from 'node:sqlite'
-import {closeSync,existsSync,fchmodSync,fsyncSync,linkSync,openSync,readFileSync,unlinkSync} from 'node:fs'
+import {closeSync,existsSync,fchmodSync,fsyncSync,linkSync,openSync,readFileSync,statfsSync,unlinkSync} from 'node:fs'
 import {dirname} from 'node:path'
 import {randomUUID} from 'node:crypto'
 import {isDeepStrictEqual} from 'node:util'
@@ -57,11 +57,11 @@ function verifySnapshot(file,original){
   }finally{copy.close()}
 }
 
-// Publish the complete, verified database before creating mail quota tables.
+// Publish the complete, verified database before creating the feedback table.
 // A hard link on the same filesystem never replaces a previous backup.
-function snapshotBeforeMailQuota(db,file){
+function snapshotBeforeFeedback(db,file){
   if(file===':memory:'||!file)return
-  const target=file+'.pre-mail-quota.bak'
+  const target=file+'.pre-feedback.bak'
   const exists=existsSync(target)
   const original=readRecords(db,!exists)
   if(exists)return verifySnapshot(target)
@@ -80,27 +80,73 @@ function snapshotBeforeMailQuota(db,file){
     }
     const directory=openSync(dirname(file),'r')
     try{fsyncSync(directory)}finally{closeSync(directory)}
-    console.log('PRE_MAIL_QUOTA_BACKUP_OK ADMIN_BOUND='+!!original.bindings?.some(b=>b.owner==='admin')+' BOOKINGS='+original.bookings)
+    console.log('PRE_FEEDBACK_BACKUP_OK ADMIN_BOUND='+!!original.bindings?.some(b=>b.owner==='admin')+' BOOKINGS='+original.bookings)
   }finally{
     closeSync(descriptor)
     unlinkSync(temporary)
   }
 }
 
+function createFeedback(db,file){
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS booking_feedback (
+      booking INTEGER PRIMARY KEY,
+      normal INTEGER NOT NULL CHECK(normal IN (0,1)),
+      note TEXT NOT NULL,
+      submitted INTEGER NOT NULL,
+      photo BLOB NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS feedback_summary ON booking_feedback(normal,submitted);
+  `)
+  // The covering index keeps photos out of the frequently refreshed calendar.
+  const list=db.prepare('SELECT booking,normal,submitted FROM booking_feedback')
+  const read=db.prepare('SELECT normal,note,submitted,photo FROM booking_feedback WHERE booking=?')
+  // Commit only against the booking revision whose ownership and end time were checked.
+  const write=db.prepare(`
+    INSERT INTO booking_feedback(booking,normal,note,submitted,photo)
+    SELECT ?,?,?,?,? FROM state WHERE id=1 AND rev=?
+    ON CONFLICT(booking) DO NOTHING
+  `)
+  const full='照片存储空间不足，请联系管理员清理空间后重试'
+  return {
+    summary(){
+      return new Map(list.all().map(r=>[r.booking,{normal:!!r.normal,submittedAt:r.submitted}]))
+    },
+    get(id){
+      const r=read.get(id)
+      return r&&{normal:!!r.normal,note:r.note,submittedAt:r.submitted,photo:r.photo}
+    },
+    insert(id,normal,note,submittedAt,photo,rev){
+      // Reserve 24 MiB for bookings and mail, with overhead for SQLite pages.
+      if(file&&file!==':memory:'){
+        const {bavail,bsize}=statfsSync(file)
+        if(bavail*bsize < 24*1024*1024+photo.byteLength+64*1024)throw Error(full)
+      }
+      try{
+        return write.run(id,Number(normal),note,submittedAt,photo,rev).changes===1
+      }catch(e){
+        if(e.errcode===13)throw Error(full) // SQLITE_FULL
+        throw e
+      }
+    }
+  }
+}
+
 export function connect(file){
   const db = new DatabaseSync(file)
-  let mail
+  let mail,feedback
   try{
     db.exec('PRAGMA busy_timeout = 5000')
     if(hasTable(db,'state')){
-      snapshotBeforeMailQuota(db,file)
+      if(!hasTable(db,'booking_feedback'))snapshotBeforeFeedback(db,file)
     }else{
       if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table'").get())throw new Error('Missing booking state table')
       db.exec(readFileSync(new URL('./drizzle/0000.sql', import.meta.url),'utf8'))
     }
     mail=createMail(db)
+    feedback=createFeedback(db,file)
   }catch(error){db.close();throw error}
-  return {mail,DB:{
+  return {mail,feedback,DB:{
     prepare(sql){
       const statement=db.prepare(sql)
       return {

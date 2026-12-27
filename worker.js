@@ -1,3 +1,5 @@
+import {handleFeedback,ended} from './feedback-api.mjs'
+
 const digest=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),i=>i.toString(16).padStart(2,'0')).join('')
 async function hash(s,salt){
  const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(s),'PBKDF2',false,['deriveBits'])
@@ -57,11 +59,18 @@ function publicBookingName(person){
  return String(person??'').replace(/[+＋(（]?\p{Nd}(?:[\s.()（）+＋\p{Pd}]*\p{Nd}){6,}[)）]?/gu,'').trim()||'预约人'
 }
 
-function visibleBookings(bookings,admin,owner){
+function visibleBookings(bookings,admin,owner,feedback){
+ let reports
  const visible=[]
  for(const {ownerHash,...booking} of bookings){
   const mine=!!owner&&ownerHash===owner
   if(admin||mine){
+   if(ownerHash&&publicBooking(booking)&&ended(booking)&&feedback){
+    reports??=feedback.summary()
+    const saved=reports.get(booking.id)
+    if(saved)booking.feedback=saved
+    else booking.feedbackDue=true
+   }
    visible.push({...booking,mine})
   }else if(publicBooking(booking)){
    const {id,device,day,start,end,person,review}=booking
@@ -184,7 +193,8 @@ async function startSession(state,headers){
 }
 
 export default {async fetch(req,env){
- if(new URL(req.url).pathname!='/api')return new Response(page,{headers:{'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store'}})
+ const path=new URL(req.url).pathname,feedbackRoute=path==='/api/feedback'
+ if(!feedbackRoute&&path!='/api')return new Response(page,{headers:{'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store'}})
  const headers={'Cache-Control':'no-store'}
  const send=(res,status=200)=>Response.json(res,{status,headers})
  try{
@@ -195,14 +205,18 @@ export default {async fetch(req,env){
  const token=await digest((req.headers.get('Cookie')||'').match(/(?:^|; *)clamp=([^;]+)/)?.[1]||'')
  const admin=s.sessions[token]>Date.now()
  const owner=await applicantDigest(req)
- if(req.method==='GET')return send({
-  admin,usingDefault:admin&&!s.pass,devices:s.devices,bookings:visibleBookings(s.bookings,admin,owner),
+ if(!feedbackRoute&&req.method==='GET')return send({
+  admin,usingDefault:admin&&!s.pass,devices:s.devices,bookings:visibleBookings(s.bookings,admin,owner,env.feedback),
   mail:env.mail?.status(env.sender,admin,owner)??{ready:false,admin:'',applicant:''}
  })
- check(req.method==='POST'&&req.headers.get('Content-Type')==='application/json'&&Number(req.headers.get('content-length')||0)<12000)
+ check(req.method==='POST'&&req.headers.get('Content-Type')==='application/json'&&Number(req.headers.get('content-length')||0)<(feedbackRoute?450000:12000))
  const x=await req.json()
  check(x&&typeof x==='object'&&!Array.isArray(x)&&typeof x.action==='string')
  const a=x.action
+ if(feedbackRoute){
+  const booking=Number.isSafeInteger(x.id)&&x.id>0&&s.bookings.find(b=>b.id===x.id&&publicBooking(b))
+  return send(await handleFeedback(env,x,booking,row?.rev,owner,admin))
+ }
  if(a==='bookingPhone'){
   // Resolve one current public reservation on demand, independently of the calendar.
   const booking=Number.isSafeInteger(x.id)&&x.id>0&&s.bookings.find(b=>b.id===x.id&&publicBooking(b))
