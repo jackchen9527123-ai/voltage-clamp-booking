@@ -1,3 +1,4 @@
+import {register} from './test-utils.mjs'
 import {env} from './dev.mjs'
 import {connect} from './database.mjs'
 import {createHash} from 'node:crypto'
@@ -29,8 +30,16 @@ const read=async(api,id)=>(await api()).bookings.find(x=>x.id===id)
 const device={action:'device',id:1,name:'电压钳',model:'',active:true,color:0}
 const raw=async()=>JSON.parse((await env.DB.prepare('SELECT data FROM state').first()).data)
 assert.deepEqual((await visitor()).devices,[{id:1,name:'电压钳',model:'',active:true,color:0}])
-assert.match(await visitor({...booking,device:2}),/开放/)
-assert.match(await client('not-a-uuid')(booking),/标识/)
+const otherBooking={...booking,phone:'13900139000'}
+const directBooking={...booking,username:'王明账号'}
+await register(applicant,directBooking.username,booking.phone)
+await register(second,'陈欢账号',otherBooking.phone)
+assert.match(await applicant({...booking,device:2}),/开放/)
+for(const oldKey of ['not-a-uuid',key]){
+ const stale=client(oldKey)
+ assert.equal((await stale()).user,null)
+ assert.match(await stale(booking),/登录/)
+}
 for(const invalid of [
  {day:'2099-02-30'}, {day:'2099-01-01T00:00:00Z'}, {start:545},
  {start:450}, {start:600}, {end:1350}, {end:'600'}, {note:'长'.repeat(201)}
@@ -38,7 +47,7 @@ for(const invalid of [
 
 // Direct API calls must satisfy the same contact requirements in both roles.
 async function checkContact(api){
- const slot={...booking,day:'2099-01-02'}
+ const slot={...directBooking,day:'2099-01-02'}
  for(const person of [undefined,{},'  ','王','王·','王明2','王\n明','李'.repeat(25)]){
   assert.match(await api({...slot,person}),/真实姓名/)
  }
@@ -51,14 +60,16 @@ async function checkContact(api){
 }
 await checkContact(applicant)
 
-// Neither applicant-controlled fields nor a missing browser key can grant approval.
-const forged={...booking,phone:' +86 138-0013-8000 ',review:'approved',mine:true,admin:true,canceled:true,reason:'test',ownerHash:key}
+// Applicant-controlled fields can neither approve nor reassign a booking.
+const forged={...booking,username:'陈欢账号',phone:' +86 138-0013-8000 ',review:'approved',mine:true,admin:true,canceled:true,reason:'test',ownerHash:key}
 const results=await Promise.all([applicant(forged),applicant(forged)])
 assert.equal(results.filter(r=>typeof r==='string').length,1)
 assert.deepEqual(results.find(r=>r.id),{id:1,review:'pending'})
 assert.equal((await raw()).bookings[0].ownerHash.length,64)
 assert.ok(!JSON.stringify(await raw()).includes(key))
 assert.match(await applicant(booking),/重复提交/)
+// Ownership, not a display name, distinguishes two pending requests.
+assert.match(await applicant({...booking,person:'改名测试'}),/重复提交/)
 assert.deepEqual((await visitor()).bookings,[])
 assert.equal(await read(second,1),undefined)
 const mine=await read(applicant,1)
@@ -67,9 +78,9 @@ assert.equal(mine.review,'pending')
 assert.equal(mine.note,booking.note)
 assert.equal(mine.phone,booking.phone)
 assert.ok(!mine.ownerHash&&!mine.canceled&&!mine.reason)
-assert.deepEqual(await second({...booking,person:'陈欢'}),{id:2,review:'pending'})
-assert.match(await visitor({...booking,start:600,end:660}),/申请标识/)
-const adjacent=await client(crypto.randomUUID())({...booking,start:600,end:660})
+assert.deepEqual(await second({...otherBooking,person:booking.person}),{id:2,review:'pending'})
+assert.match(await visitor({...booking,start:600,end:660}),/登录/)
+const adjacent=await applicant({...booking,start:600,end:660})
 assert.equal(adjacent.review,'pending')
 assert.deepEqual((await visitor()).bookings,[])
 for(const action of [approve(1),reject(1),cancel(1),{...booking,id:1},device]){
@@ -84,6 +95,8 @@ assert.deepEqual(await otherAdmin(login),{})
 await checkContact(admin)
 assert.ok(!(await admin()).bookings.some(b=>'ownerHash' in b))
 assert.equal((await read(admin,1)).person,booking.person)
+assert.equal((await read(admin,1)).username,directBooking.username)
+assert.equal(await read(client(key),1),undefined)
 assert.equal((await read(admin,1)).phone,booking.phone)
 assert.match(await admin({...booking,id:1}),/已批准/)
 assert.match(await admin(cancel(1)),/已批准/)
@@ -92,11 +105,11 @@ assert.match(await admin({...device,id:2}),/一台/)
 assert.match(await admin({...device,active:'false'}),/有效/)
 assert.deepEqual(await admin({...device,active:false}),{})
 assert.match(await admin(approve(1)),/开放/)
-assert.match(await second({...booking,person:'李丹'}),/开放/)
+assert.match(await second({...otherBooking,person:'李丹'}),/开放/)
 assert.deepEqual(await admin(device),{})
 
 // A single approval is atomic with rejection of partial and exact overlaps.
-const partial=await second({...booking,start:570,end:630,person:'周宁'})
+const partial=await second({...otherBooking,start:570,end:630,person:'周宁'})
 assert.deepEqual(await admin({...approve(1),start:600,person:'fake',phone:'13900139000'}),{})
 assert.equal((await read(applicant,1)).start,540)
 assert.equal((await read(applicant,1)).review,'approved')
@@ -113,7 +126,7 @@ assert.equal((await read(admin,adjacent.id)).review,'pending')
 assert.deepEqual(await admin(approve(adjacent.id)),{})
 assert.match(await admin(reject(1)),/处理/)
 assert.match(await applicant({...booking,start:570,end:660}),/已有/)
-assert.match(await admin(booking),/已有/)
+assert.match(await admin(directBooking),/已有/)
 assert.equal((await read(visitor,1)).note,'')
 assert.equal((await read(visitor,1)).person,booking.person)
 assert.equal((await read(visitor,1)).mine,false)
@@ -132,10 +145,11 @@ assert.equal(await read(second,retry.id),undefined)
 assert.match(await admin({...booking,id:retry.id}),/已批准/)
 
 // Admin creation and changes immediately publish and settle competing requests.
-const original=await second(booking)
-const direct=await admin(booking)
+const original=await second(otherBooking)
+const direct=await admin(directBooking)
 assert.equal(direct.review,'approved')
-assert.equal((await read(admin,direct.id)).mine,true)
+assert.equal((await read(admin,direct.id)).mine,false)
+assert.equal((await read(applicant,direct.id)).mine,true)
 assert.equal((await read(second,original.id)).review,'rejected')
 const later={...booking,start:660,end:720}
 const wait=await applicant(later)
@@ -145,15 +159,16 @@ assert.equal((await read(applicant,wait.id)).review,'pending')
 assert.deepEqual(await admin({...later,id:direct.id,phone:undefined}),direct)
 assert.equal((await read(admin,direct.id)).phone,booking.phone)
 assert.equal((await read(applicant,wait.id)).review,'rejected')
-assert.deepEqual(await admin({...later,id:direct.id,person:' Anne-Marie Smith ',phone:'+1 202-555-0123'}),direct)
+assert.match(await admin({...later,id:direct.id,person:' Anne-Marie Smith ',phone:'+1 202-555-0123'}),/手机|电话/)
+assert.deepEqual(await admin({...later,id:direct.id,person:' Anne-Marie Smith '}),direct)
 assert.equal((await read(admin,direct.id)).person,'Anne-Marie Smith')
-assert.equal((await read(admin,direct.id)).phone,'+12025550123')
+assert.equal((await read(admin,direct.id)).phone,booking.phone)
 assert.equal((await read(visitor,direct.id)).person,'Anne-Marie Smith')
 assert.ok(!('phone' in await read(visitor,direct.id)))
-const simultaneous=await Promise.all([applicant(booking),second({...booking,person:'吴凡'})])
+const simultaneous=await Promise.all([applicant(booking),second({...otherBooking,person:'吴凡'})])
 assert.equal(simultaneous.filter(r=>typeof r==='string').length,1)
 const first=simultaneous.find(r=>r.id)
-const other=await second({...booking,person:'李云'})
+const other=await second({...otherBooking,person:'李云'})
 const decisions=await Promise.all([admin(approve(first.id)),otherAdmin(approve(other.id))])
 assert.equal(decisions.filter(r=>typeof r==='string').length,1)
 assert.deepEqual((await admin()).bookings.filter(r=>[first.id,other.id].includes(r.id)).map(r=>r.review).sort(),['approved','rejected'])
@@ -191,7 +206,8 @@ assert.deepEqual(await visitor(reset),{})
 assert.match(await visitor({...reset,newpass:p}),/失效/)
 assert.equal((await visitor()).admin,false)
 assert.equal((await admin()).admin,false)
-assert.equal((await read(admin,direct.id)).mine,true)
+assert.equal((await read(admin,direct.id)).mine,false)
+assert.equal((await read(applicant,direct.id)).mine,true)
 assert.deepEqual((await raw()).sessions,{})
 assert.ok(!JSON.stringify(await raw()).includes(phrase))
 assert.match(await visitor({...login,password:p}),/密码/)
@@ -203,7 +219,7 @@ for(let i=0;i<8;i++)assert.match(await visitor(login),/密码不正确/)
 assert.match(await admin({...login,password:newpass}),/次数过多/)
 
 // Existing data keeps its password, old approved slots and cancellations.
-const legacy={DB:connect(':memory:').DB}
+const legacy=connect(':memory:')
 const old=await raw()
 old.fails=0
 delete old.lock
@@ -223,7 +239,9 @@ assert.deepEqual((await legacyVisitor()).devices,[{id:1,name:'电压钳',model:'
 assert.equal((await legacyVisitor()).bookings.length,1)
 assert.equal((await read(legacyVisitor,1)).review,'approved')
 assert.equal((await read(legacyVisitor,1)).person,'测试')
-assert.match(await legacyVisitor({...oldBooking,action:'book',device:1,phone:booking.phone}),/已有/)
+const legacyApplicant=client(null,legacy)
+await register(legacyApplicant,directBooking.username,booking.phone)
+assert.match(await legacyApplicant({...oldBooking,action:'book',device:1,phone:booking.phone}),/已有/)
 assert.deepEqual(await legacyAdmin({...login,password:newpass}),{})
 assert.equal((await read(legacyAdmin,1)).note,'保留')
 assert.ok((await legacyAdmin()).bookings.every(b=>b.device===1))
@@ -243,7 +261,7 @@ assert.equal(await read(legacyVisitor,5),undefined)
 legacy.DB.close()
 
 // Two matching sample-device reservations must only occupy one slot after merging.
-const multi={DB:connect(':memory:').DB}
+const multi=connect(':memory:')
 const records=[
  {...oldBooking,id:1,device:1}, {...oldBooking,id:2,device:2},
  {...oldBooking,id:3,device:2,day:'2099-03-05'},
@@ -255,7 +273,8 @@ const migrated=client(crypto.randomUUID(),multi)
 assert.equal((await migrated()).bookings.length,1)
 assert.deepEqual(await migrated({...login,password:newpass}),{})
 assert.deepEqual((await migrated()).bookings.map(r=>r.review),['approved','pending','pending'])
-assert.equal((await migrated(booking)).id,6)
+await register(client(null,multi),directBooking.username,booking.phone)
+assert.equal((await migrated(directBooking)).id,6)
 assert.deepEqual(await migrated(approve(3)),{})
 assert.equal((await read(migrated,4)).review,'rejected')
 assert.deepEqual(JSON.parse(multi.DB.prepare('SELECT data FROM state').first().data).originalBookings,records)

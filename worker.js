@@ -44,15 +44,6 @@ function normalizeState(state){
  }
 }
 
-// Anonymous applicants can follow their requests in the submitting browser.
-// Store only the digest and keep it out of both public and admin responses.
-async function applicantDigest(req){
- const key=req.headers.get('X-Booking-Key')
- if(!key)return null
- check(/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(key),'申请标识无效，请刷新页面')
- return digest('booking:'+key.toLowerCase())
-}
-
 const publicBooking=b=>b.review==='approved'&&!b.canceled
 // Older free-text names may include a phone number. Keep it off the public list.
 function publicBookingName(person){
@@ -62,7 +53,7 @@ function publicBookingName(person){
 // Legacy rows without an applicant key cannot receive a private report.
 const reportable=(b,now)=>!!b.ownerHash&&publicBooking(b)&&ended(b,now)
 
-// The booking key establishes who may submit a report. A matching phone
+// The account establishes who may submit a report. A matching phone
 // number also stops a new application, but grants no access to a past report.
 function checkFeedbackGate(bookings,feedback,owner,phone,admin,now){
  let reports
@@ -71,12 +62,14 @@ function checkFeedbackGate(bookings,feedback,owner,phone,admin,now){
   // A completed status report is sufficient. Its photo is optional.
   reports??=feedback.summary()
   if(reports.has(b.id))continue
-  throw Error(admin?'申请人还有使用反馈未补交，补齐后才能预约或批准。':
-   '请先用原申请浏览器打开「我的申请」，补齐所有待反馈记录后再预约。')
+  if(admin)throw Error('申请人还有使用反馈未补交，补齐后才能预约或批准。旧记录请先核实并关联账号。')
+  throw Error(owner===b.ownerHash?'请先在「我的申请」补齐所有待反馈记录后再预约。':
+   '此手机号有待补交反馈的旧预约，请联系管理员核实并关联账号，再到「我的申请」填写反馈。')
  }
 }
 
-function visibleBookings(bookings,admin,owner,feedback){
+function visibleBookings(bookings,admin,owner,feedback,accounts){
+ const names=new Map()
  const now=Date.now()
  let reports
  const visible=[]
@@ -89,6 +82,10 @@ function visibleBookings(bookings,admin,owner,feedback){
     const saved=reports.get(booking.id)
     if(saved)booking.feedback=saved
     else booking.feedbackDue=true
+   }
+   if(admin&&ownerHash){
+    if(!names.has(ownerHash))names.set(ownerHash,accounts.byOwner(ownerHash)?.username)
+    if(names.get(ownerHash))booking.username=names.get(ownerHash)
    }
    visible.push({...booking,mine})
   }else if(publicBooking(booking)){
@@ -125,7 +122,7 @@ function publish(bookings,booking){
  }
 }
 
-function updateBookings(state,x,admin,owner,field,feedback){
+function updateBookings(state,x,admin,user,field,feedback,accounts){
  const {bookings}=state
  const {action,id}=x
  const timestamp=Date.now()
@@ -133,6 +130,20 @@ function updateBookings(state,x,admin,owner,field,feedback){
  const today=now.toISOString().slice(0,10)
  const minute=now.getUTCHours()*60+now.getUTCMinutes()
  const original=bookings.find(b=>b.id===id)
+ // A public phone number is not proof of ownership. An administrator must
+ // confirm each legacy record separately. Existing accounts cannot be reassigned.
+ if(action==='linkBooking'){
+  check(admin,'请先登录管理员账号')
+  check(original,'找不到该预约记录')
+  check(!accounts.byOwner(original.ownerHash),'此记录已关联个人账号')
+  const target=accounts.byName(x.username)
+  check(target,'请确认预约人已注册，并填写正确的用户名')
+  const {phone}=phoneNumber(original.phone||x.phone)
+  check(phone&&phone===target.phone,'手机号与该账号不一致，无法关联')
+  if(!original.phone)original.phone=phone
+  original.ownerHash=target.owner
+  return {}
+ }
  const upcoming=when=>original.day>today||original.day===today&&when>minute
  if(action==='approve'||action==='reject'){
   check(original&&!original.canceled&&original.review==='pending','该申请不存在或已处理，请刷新列表')
@@ -160,15 +171,14 @@ function updateBookings(state,x,admin,owner,field,feedback){
  const contact=bookingContact(x,original)
  check(!contact.invalid,contact.message)
  const slot={day,start,end,device,...contact,note:field('note',200,false)}
+ const applicant=original?accounts.byOwner(original.ownerHash):admin?accounts.byName(x.username):user
+ if(!original)check(applicant,admin?'请填写预约人已注册的用户名':'请先登录个人账号')
+ if(applicant)check(applicant.phone===contact.phone,'手机号码必须与申请人注册手机号一致')
  checkSlot(state,slot,original,today,minute)
- if(!original){
-  check(owner,'缺少申请标识，请在原浏览器中刷新后再预约')
-  // An administrator may schedule different people on the same computer.
-  checkFeedbackGate(bookings,feedback,admin?null:owner,slot.phone,admin,timestamp)
- }
+ if(!original)checkFeedbackGate(bookings,feedback,applicant.owner,slot.phone,admin,timestamp)
  if(!admin)check(!bookings.some(r=>!r.canceled&&r.review==='pending'&&r.device===device&&
-   r.day===day&&r.start===start&&r.end===end&&r.person===slot.person),'相同的申请正在等待审批，请勿重复提交')
- const booking=original||{id:bookings.reduce((max,r)=>Math.max(max,r.id),state.originalMaxId||0)+1,review:'pending',ownerHash:owner}
+   r.day===day&&r.start===start&&r.end===end&&r.ownerHash===applicant.owner),'相同的申请正在等待审批，请勿重复提交')
+ const booking=original||{id:bookings.reduce((max,r)=>Math.max(max,r.id),state.originalMaxId||0)+1,review:'pending',ownerHash:applicant.owner}
  Object.assign(booking,slot)
  if(!original)bookings.push(booking)
  if(admin)publish(bookings,booking)
@@ -180,7 +190,7 @@ function updateBookings(state,x,admin,owner,field,feedback){
 function exportBookings(bookings,x,admin,owner,feedback){
  const personal=x.scope==='mine'
  check(personal||x.scope==='admin','请选择导出范围')
- if(personal)check(owner,'请在提交申请的浏览器中导出')
+ if(personal)check(owner,'请先登录个人账号再导出')
  else check(admin,'请先登录管理员账号')
  const validDay=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&
   Number.isFinite(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d
@@ -235,18 +245,32 @@ export default {async fetch(req,env){
  normalizeState(s)
  const token=await digest((req.headers.get('Cookie')||'').match(/(?:^|; *)clamp=([^;]+)/)?.[1]||'')
  const admin=s.sessions[token]>Date.now()
- const owner=await applicantDigest(req)
+ const user=admin?null:env.accounts.session(token)
+ const owner=user?.owner
  if(!feedbackRoute&&req.method==='GET')return send({
-  admin,usingDefault:admin&&!s.pass,devices:s.devices,bookings:visibleBookings(s.bookings,admin,owner,env.feedback),
+  user:user?{username:user.username,phone:user.phone}:null,
+  admin,usingDefault:admin&&!s.pass,devices:s.devices,bookings:visibleBookings(s.bookings,admin,owner,env.feedback,env.accounts),
   mail:env.mail?.status(env.sender,admin,owner)??{ready:false,admin:'',applicant:''}
  })
  check(req.method==='POST'&&req.headers.get('Content-Type')==='application/json'&&Number(req.headers.get('content-length')||0)<(feedbackRoute?450000:12000))
  const x=await req.json()
  check(x&&typeof x==='object'&&!Array.isArray(x)&&typeof x.action==='string')
  const a=x.action
+ const active=()=>!!owner&&env.accounts.session(token)?.owner===owner
+ if(user)check(active(),'登录已失效，请重新登录')
  if(feedbackRoute){
   const booking=Number.isSafeInteger(x.id)&&x.id>0&&s.bookings.find(b=>b.id===x.id&&publicBooking(b))
-  return send(await handleFeedback(env,x,booking,row?.rev,owner,admin))
+  return send(await handleFeedback(env,x,booking,row?.rev,owner,admin,active))
+ }
+ if(['register','userLogin','userPassword','userLogout'].includes(a)){
+  check(!admin,'请先退出管理员账号')
+  if(a==='userLogout'){
+   env.accounts.logout(token)
+   clearCookie(headers)
+  }else{
+   headers['Set-Cookie']=await env.accounts.authenticate(x,token,phoneNumber,env.clientIp||'local')
+  }
+  return send({})
  }
  if(a==='bookingPhone'){
   // Resolve one current public reservation on demand, independently of the calendar.
@@ -276,6 +300,7 @@ export default {async fetch(req,env){
   env.mail.requestReset(env.sender,x.email)
   return send({})
  }
+ if(user&&['login','logout','reset'].includes(a))throw Error('请先退出个人账号')
  if(a==='login'||a==='password'||a==='reset'){
   const reset=a==='reset'
   if(a==='password')check(admin,'请先登录管理员账号')
@@ -304,7 +329,10 @@ export default {async fetch(req,env){
   delete s.sessions[token]
   clearCookie(headers)
  }else{
-  check(admin||(a==='book'&&x.id==null),'请先登录管理员账号')
+  if(!admin){
+   check(a==='book'&&x.id==null,'请先登录管理员账号')
+   check(user,'请先注册并登录个人账号再预约')
+  }
   if(a==='device'){
    check(x.id===1,'系统仅支持一台电压钳')
    check([true,false,1,0].includes(x.active),'请选择有效的预约状态')
@@ -313,7 +341,7 @@ export default {async fetch(req,env){
    Object.assign(s.devices[0],d)
   }else{
    const before=new Map(s.bookings.map(b=>[b.id,b.review]))
-   response=updateBookings(s,x,admin,owner,field,env.feedback)
+   response=updateBookings(s,x,admin,user,field,env.feedback,env.accounts)
    events=s.bookings.filter(b=>!b.canceled&&(
     b.review==='pending'?!before.has(b.id):before.get(b.id)==='pending'
    ))

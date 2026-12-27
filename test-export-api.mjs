@@ -1,3 +1,4 @@
+import {register} from './test-utils.mjs'
 import assert from 'node:assert/strict'
 import sharp from 'sharp'
 import {env} from './dev.mjs'
@@ -42,13 +43,17 @@ try{
  const day='2032-02-29',next='2032-03-01'
  const a={action:'book',person:'李明',phone:'13800138000',device:1,day,start:540,end:600,note:'private'}
  const b={...a,person:'王静',phone:'+12025550123',start:600,end:660}
+ await register(first,'李明账号',a.phone)
+ await register(second,'王静账号',b.phone)
+ const third=client()
+ await register(third,'第三账号','13900139000')
  assert.deepEqual(await admin({action:'login',password:'admin'}),{})
  const later=await first({...a,day:next})
  const adjacent=await second(b)
  const active=await first(a)
  const declined=await second({...b,start:690,end:720})
  const expired=await first({...a,start:480,end:510})
- const canceled=await admin({...a,start:720,end:750})
+ const canceled=await admin({...a,username:'李明账号',start:720,end:750})
  for(const id of [active.id,adjacent.id])assert.deepEqual(await admin({action:'approve',id}),{})
  assert.deepEqual(await admin({action:'reject',id:declined.id,reason:'private'}),{})
  assert.deepEqual(await admin({action:'cancel',id:canceled.id}),{})
@@ -60,14 +65,15 @@ try{
  const mine={...all,scope:'mine'}
  const ids=async(api,request)=>(await api(request)).rows.map(row=>row.id)
  const select=change=>ids(admin,{...all,...change})
- // Only the key in the request header identifies the applicant, even for an admin.
- assert.match(await guest(mine),/浏览器/)
+ // Authenticate personal export separately from the administrative export scope.
+ assert.match(await guest(mine),/登录/)
  assert.match(await guest(all),/登录/)
  assert.match(await first({...all,admin:true}),/登录/)
- assert.deepEqual(await ids(client(crypto.randomUUID()),mine),[])
- assert.deepEqual(await ids(first,mine),[expired.id,active.id,later.id])
+ assert.match(await client(key)(mine),/登录/)
+ assert.deepEqual(await ids(third,mine),[])
+ assert.deepEqual(await ids(first,mine),[expired.id,active.id,canceled.id,later.id])
  assert.deepEqual(await ids(second,{...mine,key,ownerHash:key,admin:true}),[adjacent.id,declined.id])
- assert.deepEqual(await ids(admin,mine),[canceled.id])
+ assert.match(await admin(mine),/登录/)
  assert.deepEqual(await select({}),[legacy.id,expired.id,active.id,adjacent.id,declined.id,canceled.id,later.id])
  const approved=(await admin({...all,filter:'approved'})).rows
  const row=(id,{person,phone='',day,start,end},status,instrumentStatus='',feedbackNote='')=>

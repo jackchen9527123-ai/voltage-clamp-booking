@@ -1,3 +1,4 @@
+import {register} from './test-utils.mjs'
 import assert from 'node:assert/strict'
 import {env} from './dev.mjs'
 const {default:app}=await import('./dist/server/index.js')
@@ -45,7 +46,8 @@ const invalid=c=>c==='000000'?'000001':'000000'
 try{
  await ok(admin(login))
  await ok(other(login))
- await admin({action:'book',day:'2099-09-05',device:1,start:540,end:600,person:'测试',phone:'13800138000',note:'保留'})
+ await register(client(),'测试用户','13800138000')
+ await admin({action:'book',username:'测试用户',day:'2099-09-05',device:1,start:540,end:600,person:'测试',phone:'13800138000',note:'保留'})
  const bookings=rows()
  assert.equal(bookings.length,1)
  assert.equal(bookings[0].phone,'13800138000')

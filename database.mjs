@@ -1,3 +1,4 @@
+import {createAccounts} from './accounts.mjs'
 import {createMail} from './mail.mjs'
 import {DatabaseSync} from 'node:sqlite'
 import {closeSync,existsSync,fchmodSync,fsyncSync,linkSync,openSync,readFileSync,statfsSync,unlinkSync} from 'node:fs'
@@ -57,11 +58,11 @@ function verifySnapshot(file,original){
   }finally{copy.close()}
 }
 
-// Publish the complete, verified database before creating the feedback table.
+// Publish the complete, verified database before adding a new subsystem.
 // A hard link on the same filesystem never replaces a previous backup.
-function snapshotBeforeFeedback(db,file){
+function snapshotBefore(db,file,feature){
   if(file===':memory:'||!file)return
-  const target=file+'.pre-feedback.bak'
+  const target=file+'.pre-'+feature+'.bak'
   const exists=existsSync(target)
   const original=readRecords(db,!exists)
   if(exists)return verifySnapshot(target)
@@ -80,7 +81,7 @@ function snapshotBeforeFeedback(db,file){
     }
     const directory=openSync(dirname(file),'r')
     try{fsyncSync(directory)}finally{closeSync(directory)}
-    console.log('PRE_FEEDBACK_BACKUP_OK ADMIN_BOUND='+!!original.bindings?.some(b=>b.owner==='admin')+' BOOKINGS='+original.bookings)
+    console.log('PRE_'+feature.toUpperCase()+'_BACKUP_OK ADMIN_BOUND='+!!original.bindings?.some(b=>b.owner==='admin')+' BOOKINGS='+original.bookings)
   }finally{
     closeSync(descriptor)
     unlinkSync(temporary)
@@ -141,19 +142,21 @@ function createFeedback(db,file){
 
 export function connect(file){
   const db = new DatabaseSync(file)
-  let mail,feedback
+  let mail,feedback,accounts
   try{
     db.exec('PRAGMA busy_timeout = 5000')
     if(hasTable(db,'state')){
-      if(!hasTable(db,'booking_feedback'))snapshotBeforeFeedback(db,file)
+      if(!hasTable(db,'booking_feedback'))snapshotBefore(db,file,'feedback')
+      if(!hasTable(db,'accounts'))snapshotBefore(db,file,'accounts')
     }else{
       if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table'").get())throw new Error('Missing booking state table')
       db.exec(readFileSync(new URL('./drizzle/0000.sql', import.meta.url),'utf8'))
     }
     mail=createMail(db)
     feedback=createFeedback(db,file)
+    accounts=createAccounts(db)
   }catch(error){db.close();throw error}
-  return {mail,feedback,DB:{
+  return {mail,feedback,accounts,DB:{
     prepare(sql){
       const statement=db.prepare(sql)
       return {

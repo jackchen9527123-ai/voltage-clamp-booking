@@ -38,14 +38,15 @@ export function ended(b,now=Date.now()){
  return b.day<day||b.day===day&&b.end<=date.getUTCHours()*60+date.getUTCMinutes()
 }
 
-export async function handleFeedback(env,x,booking,rev,owner,admin){
+export async function handleFeedback(env,x,booking,rev,owner,admin,active){
  const mine=!!owner&&booking?.ownerHash===owner
  const read=x.action==='readFeedback'
- if(!booking||!(mine||admin&&read))throw Error('请使用原申请浏览器或管理员账号查看')
+ if(!booking||!(mine||admin&&read))throw Error('请使用申请人账号或管理员账号查看')
  if(!read&&x.action!=='submitFeedback')throw Error('无效的反馈操作')
  if(!ended(booking))throw Error('预约结束后才能填写使用反馈')
  const current=await env.DB.prepare('SELECT rev FROM state WHERE id=1').first()
  if(current?.rev!==rev)throw Error('预约已更新，请刷新重试')
+ if(mine&&!active())throw Error('请重新登录个人账号')
  if(read){
   const entry=env.feedback.get(booking.id)
   if(!entry)throw Error('尚未提交使用反馈')
@@ -60,6 +61,7 @@ export async function handleFeedback(env,x,booking,rev,owner,admin){
  const photo=x.photo==null||x.photo===''?null:await encode(x.photo)
  // Ownership, the approval and end time were checked against this exact
  // revision. Prevent concurrent changes or a second report from overwriting it.
+ if(!active())throw Error('请重新登录个人账号')
  if(!env.feedback.insert(booking.id,x.normal,note.trim(),Date.now(),photo,rev))
   throw Error(env.feedback.summary().has(booking.id)?duplicate:'预约已更新，请重试')
  return {}

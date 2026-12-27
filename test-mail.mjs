@@ -1,3 +1,4 @@
+import {register} from './test-utils.mjs'
 import assert from 'node:assert/strict'
 import {mkdtempSync,rmSync} from 'node:fs'
 import {connect} from './database.mjs'
@@ -63,11 +64,14 @@ async function verify(api,params){
  await ok(api(bind(params,sentCode())))
 }
 try{
+ const aliceLogin=await register(alice,'alice',ask.phone)
+ const bobPhone='13900139000'
+ await register(bob,'bob',bobPhone)
  assert.equal((await guest()).mail.ready,false)
  assert.match(await alice(setup),/登录/)
  assert.match(await alice(mailAdmin),/登录/)
  assert.match(await alice({action:'mailRetry'}),/登录/)
- assert.match(await guest(mailA),/浏览器/)
+ assert.match(await guest(mailA),/登录/)
  assert.match(await alice(mailA),/配置/)
  assert.equal(messages.length,0)
  await ok(admin({action:'login',password:'admin'}))
@@ -105,6 +109,9 @@ try{
  await ok(alice(bind(mailA,code)))
  assert.match(await alice(bind(mailA,code)),/失效/)
  assert.equal((await alice()).mail.applicant,mailA.email)
+ const otherDevice=client()
+ await ok(otherDevice(aliceLogin))
+ assert.equal((await otherDevice()).mail.applicant,mailA.email)
  assert.equal((await bob()).mail.applicant,'')
  assert.match(await alice({...unbind,scope:'admin'}),/登录/)
  await ok(bob(mailB))
@@ -131,7 +138,7 @@ try{
  assert.equal((await admin()).bookings.length,0)
  env.DB.prepare('DROP TRIGGER abort_mail').bind().run()
  const a=await alice(ask)
- const b=await bob({...ask,person:'另一个申请人'})
+ const b=await bob({...ask,person:'另一个申请人',phone:bobPhone})
  assert.equal((await admin()).mail.pending,2)
  assert.equal(messages.length,0)
  env.DB.close()
@@ -183,7 +190,7 @@ try{
  assert.equal((await admin()).mail.pending,1)
  fail=false
  const replacement=request('new@example.invalid')
- await verify(alice,replacement)
+ await verify(otherDevice,replacement)
  await ok(guest(oldLink))
  assert.equal((await alice()).mail.applicant,replacement.email)
  assert.equal((await admin()).mail.pending,0)
@@ -201,7 +208,7 @@ try{
  assert.equal((await admin()).mail.admin,mailAdmin.email)
  await ok(bob(unbind))
  messages.length=0
- const f=await bob({...ask,day:'2099-08-05'})
+ const f=await bob({...ask,phone:bobPhone,day:'2099-08-05'})
  await ok(admin({action:'approve',id:f.id}))
  await env.mail.drain()
  assert.equal(messages.length,0)

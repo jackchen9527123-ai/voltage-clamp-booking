@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {createHash} from 'node:crypto'
+import {register,ownerFor} from './test-utils.mjs'
 import {mkdtempSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
@@ -35,8 +35,12 @@ try{
  env=connect(file)
  const key=crypto.randomUUID(),owner=client(key),guest=client()
  const other=client(crypto.randomUUID()),admin=client(crypto.randomUUID())
- const ownerHash=createHash('sha256').update('booking:'+key).digest('hex')
  const phone='13800138000',changed='13900139000',unrelated='13700137000'
+ const credentials=await register(owner,'李静账号',phone)
+ await register(other,'其他账号',unrelated)
+ const secondDevice=client()
+ assert.deepEqual(await secondDevice(credentials),{})
+ const ownerHash=ownerFor(env,credentials.username)
  const base={day,device:1,person:'李静',phone}
  const ended={...base,id:1,start:540,end:600,review:'approved',ownerHash}
  const bookings=[
@@ -70,11 +74,12 @@ try{
  assert.deepEqual(await admin({action:'login',password:'admin'}),{})
  // No expired requests, cancellations, rejections, ownerless legacy data,
  // in-progress sessions or future reservations should trigger this rule.
- const pending=await owner(book(720,changed))
+ assert.match(await owner(book(720,changed)),/手机|电话/)
+ const pending=await owner(book(720))
  assert.equal(pending.review,'pending')
  const competing=await other({...book(720,unrelated),person:'许欣'})
  assert.equal(competing.review,'pending')
- const sameNumber=await other(book(750))
+ const sameNumber=await secondDevice(book(750))
  assert.equal(sameNumber.review,'pending')
  assert.equal(queued(),3)
  const initial=snapshot()
@@ -83,24 +88,24 @@ try{
 
  // At exactly 10:00 Beijing time the first completed session is due.
  now=end
- await blocked(owner,{...book(780,changed),mine:false,feedback:{normal:true},admin:true})
+ await blocked(owner,{...book(780),mine:false,feedback:{normal:true},admin:true})
  for(const number of ['+86 138-0013-8000','008613800138000']){
-  await blocked(other,{...book(780,number),person:'陈凡'})
+  await blocked(secondDevice,{...book(780,number),person:'陈凡'})
  }
  await blocked(admin,approve(pending.id))
  await blocked(admin,approve(sameNumber.id))
- await blocked(admin,book(720,phone))
+ await blocked(admin,{...book(720,phone),username:credentials.username})
  assert.equal(get(competing.id).review,'pending')
  assert.equal(get(pending.id).review,'pending')
  assert.equal(queued(),3)
 
- // Same display name, unrelated browser and number: all ordinary operations work.
+ // Same display name, unrelated account and number: all ordinary operations work.
  const separate=await other(book(810,unrelated))
  assert.equal(separate.review,'pending')
  assert.deepEqual(await admin(approve(separate.id)),{})
  assert.equal(get(separate.id).review,'approved')
  assert.deepEqual(await admin({action:'cancel',id:separate.id}),{})
- assert.equal((await admin(book(840,unrelated))).review,'approved')
+ assert.equal((await admin({...book(840,unrelated),username:'其他账号'})).review,'approved')
 
  now+=30*60000
  const pixels=await sharp({create:{width:480,height:320,channels:3,background:'#457ca1'}}).jpeg().toBuffer()
@@ -111,14 +116,14 @@ try{
  await blocked(owner,book(780))
  await owner(report)
  assert.equal(env.feedback.summary().size,1)
- await blocked(owner,book(780,changed))
- await blocked(other,book(780,phone))
+ assert.match(await owner(book(780,changed)),/手机|电话/)
+ await blocked(secondDevice,book(780,phone))
  await blocked(admin,approve(pending.id))
  assert.equal(typeof await owner({...report,id:2,photo:'data:image/jpeg;base64,AAAA'}),'string')
  await blocked(owner,book(780))
  assert.equal(typeof await owner({action:'submitFeedback',id:2,normal:false,note:' '}),'string')
  await blocked(owner,book(780))
- assert.deepEqual(await owner({action:'submitFeedback',id:2,normal:false,note:'开关异常'}),{})
+ assert.deepEqual(await secondDevice({action:'submitFeedback',id:2,normal:false,note:'开关异常'}),{})
  assert.deepEqual(env.feedback.details(2),{normal:false,note:'开关异常'})
  assert.equal(env.feedback.summary().size,2)
 
@@ -128,7 +133,7 @@ try{
  assert.equal(get(pending.id).review,'approved')
  assert.equal(get(competing.id).review,'rejected')
  assert.deepEqual(await admin(approve(sameNumber.id)),{})
- assert.equal((await admin(book(870,phone))).review,'approved')
+ assert.equal((await admin({...book(870,phone),username:credentials.username})).review,'approved')
  console.log('Feedback gate, phone normalization, pending approval, queue isolation and immediate unlock passed')
 }finally{
  Date.now=clock

@@ -1,3 +1,4 @@
+import {register} from './test-utils.mjs'
 import {fork} from 'node:child_process'
 import {once} from 'node:events'
 import {createHash} from 'node:crypto'
@@ -47,6 +48,7 @@ function checkLegacyUpgrade({rev,data}){
   connect(legacy).DB.close()
   // Mail schema initialization must occur after the snapshot.
   assert.deepEqual(inspect(legacy+suffix),before)
+  assert.deepEqual(inspect(legacy+'.pre-accounts.bak'),before)
   assert.deepEqual(inspect(legacy).bindings,[])
   assert.deepEqual(inspect(legacy).quota,quotaTables)
   assert.equal(inspect(legacy).feedback,0)
@@ -63,6 +65,7 @@ function checkFailedUpgrade(){
   assert.throws(()=>connect(invalid),{message:'Invalid booking state'})
   assert.equal(fingerprint(invalid),hash)
   assert.ok(!existsSync(invalid+suffix))
+  assert.ok(!existsSync(invalid+'.pre-accounts.bak'))
   // An invalid existing snapshot also blocks migration and is never overwritten.
   renameSync(invalid,invalid+suffix)
   const valid=new DatabaseSync(invalid)
@@ -117,12 +120,13 @@ function checkFeedbackStorage(file){
      assert.equal(state().rev,3)
      // Fresh installations must never copy the accumulated photos on restart.
      assert.ok(!existsSync(file+suffix))
+     assert.ok(!existsSync(file+'.pre-accounts.bak'))
    }finally{env.DB.close()}
  }
 }
 const phrase=crypto.randomUUID()
 const resetHash=createHash('sha256').update(phrase).digest('hex')
-let child,base,cookie='',log=''
+let child,base,cookie='',applicantCookie='',log=''
 async function start(){
   // Isolate the service from any real mail configuration in the parent process.
   log=''
@@ -142,11 +146,12 @@ async function stop(){
 }
 const adminKey=crypto.randomUUID()
 async function api(data,key){
-  const res=await fetch(base+'/api',{method:data?'POST':'GET',body:JSON.stringify(data),headers:{Cookie:key?'':cookie,Origin:base,'Content-Type':'application/json',...((key||cookie)?{'X-Booking-Key':key||adminKey}:{})}})
+  const res=await fetch(base+'/api',{method:data?'POST':'GET',body:JSON.stringify(data),headers:{Cookie:key?applicantCookie:cookie,Origin:base,'Content-Type':'application/json',...((key||cookie)?{'X-Booking-Key':key||adminKey}:{})}})
   if(res.headers.has('set-cookie')){
     const c=res.headers.get('set-cookie')
     assert.match(c,/Secure; HttpOnly/)
-    cookie=c.split(';')[0]
+    if(key)applicantCookie=c.split(';')[0]
+    else cookie=c.split(';')[0]
   }
   const result=await res.json()
   assert.equal(typeof result==='string',!res.ok)
@@ -166,6 +171,8 @@ try{
  assert.deepEqual(await api({action:'password',password:'admin',newpass:p}),{})
  const key=crypto.randomUUID()
  const booking={action:'book',day:'2099-04-20',start:540,end:600,person:'测试',phone:'13800138000',note:'示例',device:1}
+ assert.match(await api(booking,key),/登录/)
+ const credentials=await register(data=>api(data,key),'测试预约人',booking.phone)
  assert.deepEqual(await api(booking,key),{id:1,review:'pending'})
  assert.equal((await api()).bookings[0].review,'pending')
  // The previous releases made these snapshots before the next booking.
@@ -179,18 +186,18 @@ try{
  finally{earlier.close()}
  const previousHashes=previousSnapshots.map(fingerprint)
  assert.equal(JSON.parse(inspect(previousSnapshots[0]).data).bookings.length,1)
- assert.deepEqual(await api({...booking,start:600,end:660}),{id:2,review:'approved'})
+ assert.deepEqual(await api({...booking,username:credentials.username,start:600,end:660}),{id:2,review:'approved'})
  await stop()
  assert.ok(!existsSync(snapshot))
  // Simulate a deployment with existing verified administrator and applicant addresses.
  const existing=new DatabaseSync(source)
  try{
-   // Restore the previous release's schema in this synthetic database.
+   // Exercise the feedback snapshot logic while keeping existing account sessions.
    existing.exec("DROP TABLE booking_feedback; INSERT INTO mail_usage VALUES('2026-12-27',7)")
    existing.prepare('UPDATE mail_quota_state SET synced=?,attempted=? WHERE id=1').run(123,122)
    const bind=existing.prepare('INSERT INTO mail_bindings(owner,email,token) VALUES(?,?,?)')
    bind.run('admin',email,adminToken)
-   const applicant=createHash('sha256').update('booking:'+key).digest('hex')
+   const applicant=existing.prepare('SELECT owner FROM accounts WHERE username=?').get(credentials.username).owner
    bind.run(applicant,'applicant@example.invalid',crypto.randomUUID())
    existing.exec("INSERT INTO mail_paused VALUES('admin')")
    existing.prepare(`INSERT INTO mail_outbox(id,booking,review,owner,day,start,end,due)
@@ -220,6 +227,10 @@ try{
  const state=await api()
  assert.equal(state.mail.admin,'')
  assert.equal((await api(undefined,key)).mail.applicant,'applicant@example.invalid')
+ applicantCookie=''
+ assert.equal((await api(undefined,key)).mail.applicant,'')
+ assert.deepEqual(await api(credentials,key),{})
+ assert.equal((await api(undefined,key)).mail.applicant,'applicant@example.invalid')
  assert.equal(state.bookings.length,1)
  assert.equal(state.bookings[0].id,2)
  assert.ok(!('phone' in state.bookings[0]))
@@ -243,7 +254,7 @@ try{
  assert.deepEqual(await api({action:'mailUnsubscribe',token:adminToken}),{})
  await stop()
  assert.match(log,/^PRE_FEEDBACK_BACKUP_OK ADMIN_BOUND=true BOOKINGS=2$/m)
- for(const value of [email,'applicant@example.invalid',adminToken,phrase,resetHash,key,booking.phone,booking.person,booking.note])assert.ok(!log.includes(value))
+ for(const value of [email,'applicant@example.invalid',adminToken,phrase,resetHash,key,credentials.password,booking.phone,booking.person,booking.note])assert.ok(!log.includes(value))
  await start()
  const approved=(await api()).bookings[0]
  assert.equal(approved.review,'approved')

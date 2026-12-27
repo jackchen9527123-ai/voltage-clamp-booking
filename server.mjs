@@ -39,7 +39,7 @@ const server=createServer(async(req,res)=>{
       parts.push(part)
     }
     const request=new Request(url,{method:req.method,headers:req.headers,body:bytes?Buffer.concat(parts):undefined})
-    const response=await app.fetch(request,env)
+    const response=await app.fetch(request,{...env,clientIp:req.socket.remoteAddress})
     res.writeHead(response.status,{...Object.fromEntries(response.headers),'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY'})
     res.end(await response.text())
   }catch{

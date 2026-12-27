@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {createHash} from 'node:crypto'
+import {register,ownerFor} from './test-utils.mjs'
 import {mkdtempSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
@@ -40,9 +40,13 @@ function client(key){
 
 try{
  env=connect(file)
- const key=crypto.randomUUID(),ownerHash=createHash('sha256').update('booking:'+key).digest('hex')
+ const key=crypto.randomUUID()
  const owner=client(key),admin=client(crypto.randomUUID()),guest=client(),other=client(crypto.randomUUID())
- const approved={id:1,person:'李静',day,start:540,end:600,device:1,ownerHash,review:'approved'}
+ const phone='13800138000'
+ const credentials=await register(owner,'李静账号',phone)
+ await register(other,'其他账号','13900139000')
+ const ownerHash=ownerFor(env,credentials.username)
+ const approved={id:1,person:'李静',phone,day,start:540,end:600,device:1,ownerHash,review:'approved'}
  const bookings=[
   approved,
   {...approved,id:2,start:480,end:540},
@@ -76,7 +80,7 @@ try{
  for(const api of [owner,admin])assert.deepEqual(await due(api),[1,2])
  const publicBefore=(await guest()).bookings
  assert.ok(publicBefore.every(b=>!('feedback' in b)&&!('feedbackDue' in b)))
- for(const api of [guest,other,admin])await api({...report,key,ownerHash,mine:true},false)
+ for(const api of [guest,client(key),other,admin])await api({...report,key,ownerHash,mine:true},false)
  for(const id of [3,4,5,6,7,999,0,'1',null])await owner({...report,id},false)
  for(const invalid of [
   {normal:undefined},{normal:'false'},{normal:0},{note:'  '},{note:'长'.repeat(301)},
@@ -145,6 +149,9 @@ try{
  env=null
  env=connect(file)
  assert.deepEqual(await due(owner),[])
+ const anotherDevice=client()
+ await anotherDevice(credentials)
+ assert.deepEqual(await anotherDevice(read(1)),detail)
  for(const {id,normal,note=''} of withoutPhotos){
   assert.deepEqual(await owner(read(id)),{normal,note,photo:'',submittedAt:now})
  }

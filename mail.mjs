@@ -203,7 +203,7 @@ export function createMail(db){
    }
    check(get('SELECT count(*) AS n FROM mail_requests').n<75,'今日验证码发送次数已达上限，请稍后再试')
    // Approval, confirmation and recovery can legitimately go to the same
-   // mailbox back-to-back. Applicant limits remain per browser AND address.
+   // mailbox back-to-back. Applicant limits remain per account AND address.
    const rate=[oldOwner,newOwner,firstOwner,resetOwner].includes(owner)
     ?get('SELECT max(sent) AS last,count(*) AS n FROM mail_requests WHERE owner=? AND sent>?',owner,now-60*minute)
     :get('SELECT max(sent) AS last,count(*) AS n FROM mail_requests WHERE (owner=? OR recipient=?) AND sent>?',owner,recipient,now-60*minute)
@@ -343,7 +343,7 @@ export function createMail(db){
    return adminBinding(service,x,session,setup)
   }
   check(x.scope==='applicant','请选择绑定身份')
-  check(applicant,'请在提交预约的浏览器中操作')
+  check(applicant,'请先登录个人账号')
   if(x.action==='mailCode')return requestCode(service,applicant,address(x.email))
   if(x.action==='mailBind')return bind(applicant,applicant,address(x.email),x.code)
   check(x.action==='mailUnbind','操作无效')

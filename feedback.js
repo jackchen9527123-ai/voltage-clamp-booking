@@ -1,7 +1,7 @@
 // Images stay in this dialog until the applicant explicitly submits a report.
 async function feedbackRequest(body){
  const response=await fetch('/api/feedback',{
-  method:'POST',headers:{...headers,'Content-Type':'application/json'},cache:'no-store',
+  method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',
   body:JSON.stringify(body),signal:AbortSignal.timeout(45000)
  })
  const data=await response.json()
@@ -46,7 +46,7 @@ async function feedbackImage(file){
 }
 function feedbackForm(id){
  const b=find(id)
- if(!b?.mine||!approved(b)||!(b.feedbackDue||b.feedback))return toast('请在预约结束后使用提交申请的浏览器填写反馈')
+ if(!b?.mine||!approved(b)||!(b.feedbackDue||b.feedback))return toast('请在预约结束后登录申请账号填写反馈')
  if(b.feedback)return feedbackView(id)
  const camera='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3l2-3h6l2 3h3q2 0 2 2v9q0 2-2 2H4q-2 0-2-2V9q0-2 2-2Z"/><circle cx="12" cy="13" r="4"/></svg>'
  const gallery='<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.6"/><path d="m4 18 5-5 3 3 5-6 4 4"/></svg>'

@@ -12,6 +12,10 @@ function bookingContact(input,original){
  }
  const raw=input.phone===undefined&&original?original.phone:input.phone
  if(original&&!original.phone&&(raw==null||raw===''))return {person}
+ const result=phoneNumber(raw)
+ return result.invalid?result:{person,phone:result.phone}
+}
+function phoneNumber(raw){
  const value=typeof raw==='string'?raw.normalize('NFKC').trim():''
  if(!value)return {invalid:'phone',message:'请填写手机号码'}
  const compact=value.replace(/[ ()-]/g,'').replace(/^00/,'+')
@@ -20,5 +24,5 @@ function bookingContact(input,original){
  if(value.length>32||(!mainland&&!international)){
   return {invalid:'phone',message:'请填写 11 位手机号码，境外号码请加国际区号'}
  }
- return {person,phone:mainland?compact.slice(-11):compact}
+ return {phone:mainland?compact.slice(-11):compact}
 }
