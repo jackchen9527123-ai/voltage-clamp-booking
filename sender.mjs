@@ -2,6 +2,9 @@ import {createCipheriv,createDecipheriv,randomBytes} from 'node:crypto'
 import {existsSync,readFileSync,renameSync,writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 
+// Only expose fixed, local setup hints to the UI, never a provider response.
+export class MailSetupError extends Error {}
+
 // Keep the API credential out of booking snapshots and the encryption key off the volume.
 function seal(data,key){
  const iv=randomBytes(12)
@@ -36,23 +39,26 @@ export function createSender(folder,settings=process.env,request=fetch){
     headers:{'api-key':key,accept:'application/json','Content-Type':'application/json'},
     body:payload?JSON.stringify(payload):undefined,redirect:'error',signal:AbortSignal.timeout(10000)
    })
-  }catch{throw Error('暂时无法连接邮件服务，请稍后再试')}
+  }catch{throw new MailSetupError('暂时无法连接邮件服务，请稍后再试')}
   const result=await reply.json().catch(()=>({}))
   if(reply.ok)return result
   if(payload&&result.code==='duplicate_parameter'&&/idempotency/i.test(result.message||''))return {duplicate:true}
-  if(reply.status===429)throw Error('邮件请求过于频繁，请稍后再试')
-  if(reply.status===401||reply.status===403)throw Error('邮件服务验证未通过，请检查 API 密钥与 Brevo 访问设置')
+  if(reply.status===429)throw new MailSetupError('邮件请求过于频繁，请稍后再试')
+  if(reply.status===403&&!payload)throw new MailSetupError('Brevo 未允许读取发件人。请检查密钥权限和 Brevo 的 IP 访问设置。')
+  if(reply.status===401||reply.status===403)throw new MailSetupError('邮件服务验证未通过，请检查 API 密钥与 Brevo 访问设置')
   throw Error('邮件服务暂未接受请求，请检查发件地址、发送权限和可用额度')
  }
  return {
   status:()=>({ready:!!config,configurable:!!master&&!external,from:config?.from||''}),
-  async configure(apiKey,from){
+  async configure(apiKey,from=''){
    if(!master||external)throw Error('此服务的发信配置由服务器管理')
-   if(typeof apiKey!=='string'||!/^[!-~]{20,256}$/.test(apiKey))throw Error('请填写完整的 Brevo API 密钥')
-   if(!validAddress(from))throw Error('请填写有效的发件邮箱')
+   if(typeof apiKey!=='string'||!/^[!-~]{20,256}$/.test(apiKey))throw new MailSetupError('请填写完整的 Brevo API 密钥')
+   if(from&&!validAddress(from))throw new MailSetupError('请填写有效的发件邮箱')
    const data=await api(apiKey,'senders')
-   const sender=data.senders?.find(s=>s.active===true&&s.email?.toLowerCase()===from.toLowerCase())
-   if(!sender)throw Error('请先在 Brevo 添加并验证此发件邮箱')
+   const active=[...new Map((data.senders||[]).filter(s=>s.active===true&&validAddress(s.email)).map(s=>[s.email.toLowerCase(),s])).values()]
+   if(!from&&active.length>1)throw new MailSetupError('有多个已验证的发件邮箱，请在下方填写要使用的地址。')
+   const sender=from?active.find(s=>s.email.toLowerCase()===from.toLowerCase()):active[0]
+   if(!sender)throw new MailSetupError('请先在 Brevo 添加并验证发件邮箱，并确认地址正确。')
    const next={apiKey,from:sender.email}
    try{
     writeFileSync(path+'.tmp',seal(next,master),{mode:0o600})

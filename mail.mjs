@@ -1,4 +1,5 @@
 import {createHash, randomInt, randomUUID, scryptSync, timingSafeEqual} from 'node:crypto'
+import {MailSetupError} from './sender.mjs'
 
 const base=(process.env.PUBLIC_URL||'http://localhost:3000/').replace(/\/$/,'')+'/'
 const minute=60_000
@@ -193,9 +194,12 @@ export function createMail(db){
    if(x.action==='mailSetup'){
     check(service?.status().configurable,'当前不允许通过网页设置邮件服务')
     check(typeof x.apiKey==='string'&&/^\S{1,1024}$/.test(x.apiKey),'请输入有效的 API 密钥')
-    const from=address(x.from)
+    const from=x.from===''||x.from===undefined?'':address(x.from)
     try{await service.configure(x.apiKey,from)}
-    catch{throw new Error('邮件服务设置失败，请检查密钥及发件邮箱')}
+    catch(e){
+     if(e instanceof MailSetupError)throw e
+     throw new Error('邮件服务设置失败，请检查密钥及发件邮箱')
+    }
    }else{
     check(service?.status().ready,'请先配置邮件服务')
     run('UPDATE mail_outbox SET attempts=0,due=? WHERE due IS NULL',Date.now())

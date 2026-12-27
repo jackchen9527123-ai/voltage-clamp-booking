@@ -320,7 +320,7 @@ function equipment(){
   '<label>预约状态<select name="active">'+options([[1,'开放预约'],[0,'暂停预约（保留已有预约）']],+d.active)+'</select></label>',
   x=>post({...x,color:0,active:!!+x.active,id:d.id,action:'device'},'仪器已保存'),'保存')
 }
-function account(action='login'){
+function account(action='login',onLogin){
  if(state.admin&&action==='login'){
   return modal('管理员',btn('dlg.close();go(3)',icon('review')+'申请审批'+icon('right'),'menu')+
    btn("mailPanel('admin')",icon('mail')+'邮件通知'+icon('right'),'menu')+
@@ -337,6 +337,8 @@ function account(action='login'){
   post({action,password:x.password,phrase:x.phrase,newpass:x.newpass},reset?'密码已重置，请使用新密码登录':change?'密码已修改':'登录成功',()=>{
    if(action==='login'){tab=3;filter='待审批';query='';window.scrollTo(0,0)}
    if(reset){tab=0;query=''}
+  }).then(ok=>{
+   if(ok&&action==='login'&&state.admin)onLogin?.()
   })
  },reset?'重置密码':change?'保存密码':'登录')
 }
@@ -378,19 +380,19 @@ function setupSender(){
  if(!state.admin)return account()
  if(!state.mail?.configurable)return mailPanel('admin')
  const setup=(state.usingDefault?'<p class="warning">当前仍在使用公开的默认密码。建议先到「管理员 → 修改密码」更改密码，再配置发信。</p>':'')+
- '<ol class="mail-steps"><li>登录 <a href="https://app.brevo.com/" rel="noreferrer" target="_blank">Brevo</a>，选择免费版。</li>'+
- '<li>在「发件人」中添加并验证发件邮箱。</li><li>在「SMTP 与 API」中新建 API 密钥。</li></ol>'+
- field('已验证的发件邮箱','from',state.mail.from,'email','required maxlength="254" autocomplete="off" placeholder="例如 lab@example.edu.cn"')+
+ '<ol class="mail-steps"><li>按 Brevo 提示验证手机，再<a href="https://app.brevo.com/senders" rel="noreferrer" target="_blank">验证发件邮箱</a>，已验证可跳过。</li>'+
+ '<li>打开 <a href="https://app.brevo.com/settings/keys/api" rel="noreferrer" target="_blank">API 密钥页面</a>，选择 Generate API key。密钥需要能读取发件人和发送事务邮件。</li></ol>'+
  field('Brevo API 密钥','apiKey','','password','required minlength="20" maxlength="256" autocomplete="new-password" placeholder="粘贴 API 密钥，不是邮箱密码"')+
- '<p class="hint">密钥仅在服务端加密保存。验证成功后，请再绑定接收审批提醒的邮箱。</p>'
+ field('发件邮箱（选填）','from',state.mail.from,'email','maxlength="254" autocomplete="off" placeholder="留空时自动使用唯一已验证邮箱"')+
+ '<p class="hint">密钥在服务器加密保存。多个发件邮箱时请指定一个。保存后可另选收件邮箱接收审批提醒。</p>'
  modal('配置发件服务',setup,async x=>{
   const ok=await post({action:'mailSetup',apiKey:x.apiKey.trim(),from:x.from.trim()},'发件服务已启用')
-  if(ok&&state.mail?.ready)mailPanel('admin')
+  if(ok&&state.mail?.ready)state.mail.admin?mailPanel('admin'):bindEmail('admin',state.mail.from)
  },'验证并保存')
 }
-function bindEmail(scope){
+function bindEmail(scope,prefill=''){
  modal(scope==='admin'?'绑定管理员邮箱':'绑定申请人邮箱',
-  field('收件邮箱','email','','email','required maxlength="254" autocomplete="email" placeholder="QQ、163 或学校邮箱"')+
+  field('收件邮箱','email',prefill,'email','required maxlength="254" autocomplete="email" placeholder="QQ、163 或学校邮箱"')+
   '<div class="code-line">'+field('邮箱验证码','code','','text','required inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" placeholder="6 位验证码"')+
   btn("sendCode('"+scope+"')",'获取验证码','secondary','id="getCode"')+'</div>'+
   '<p class="hint" id="codeHint" role="status">验证码 10 分钟内有效。邮件由 Brevo 发送，绑定后可随时解除。'+(scope==='applicant'?'仅关联本浏览器内的申请，请勿在公共电脑绑定。':'')+'</p>',
@@ -440,7 +442,10 @@ function mailRoute(){
  history.replaceState(null,'',location.pathname+location.search)
  if(route==='mine')go(1)
  else if(route==='review')state.admin?go(3):account()
- else if(route==='notifications')state.admin?mailPanel('admin'):account()
+ else if(route==='notifications'){
+  const openSettings=()=>state.mail?.ready?mailPanel('admin'):setupSender()
+  state.admin?openSettings():account('login',openSettings)
+ }
  else if(/^unsubscribe=[0-9a-f-]{36}$/i.test(route))removeEmail(null,route.slice('unsubscribe='.length))
 }
 function help(){

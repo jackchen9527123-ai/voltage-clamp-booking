@@ -9,12 +9,13 @@ const apiKey=crypto.randomUUID()
 const from='lab@example.org'
 const to='user@example.org'
 let fail=false,received=[]
+let senders=[{email:from,active:true},{email:to,active:false}]
 async function mock(url,options){
  assert.equal(options.headers['api-key'],apiKey)
  assert.equal(options.redirect,'error')
  if(fail)return Response.json({message:apiKey},{status:403})
  if(url==='https://api.brevo.com/v3/senders'){
-  return Response.json({senders:[{email:from,active:true},{email:to,active:false}]})
+  return Response.json({senders})
  }
  assert.equal(url,'https://api.brevo.com/v3/smtp/email')
  received.push(JSON.parse(options.body))
@@ -24,12 +25,22 @@ try{
  const sender=createSender(temp,settings,mock)
  assert.equal(sender.status().ready,false)
  await assert.rejects(sender.configure(apiKey,to),/验证/)
- await sender.configure(apiKey,from)
+ senders[0].active=false
+ await assert.rejects(sender.configure(apiKey),/验证/)
+ assert.equal(sender.status().ready,false)
+ senders[0].active=true
+ senders.push({email:from,active:true})
+ await sender.configure(apiKey)
+ assert.equal(sender.status().from,from)
+ senders[1].active=true
+ await assert.rejects(sender.configure(apiKey,''),/多个/)
+ assert.equal(sender.status().from,from)
+ await sender.configure(apiKey,from.toUpperCase())
  assert.equal(sender.status().from,from)
  assert.equal(readFileSync(temp+'/brevo.enc').includes(apiKey),false)
  assert.equal(JSON.stringify(sender.status()).includes(apiKey),false)
  fail=true
- await assert.rejects(sender.configure(apiKey,from),e=>e.message.includes('验证未通过')&&!e.message.includes(apiKey))
+ await assert.rejects(sender.configure(apiKey,from),e=>e.message.includes('未允许读取')&&!e.message.includes(apiKey))
  fail=false
  const next=createSender(temp,settings,mock)
  assert.equal(next.status().ready,true)
