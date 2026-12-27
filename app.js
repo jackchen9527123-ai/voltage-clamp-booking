@@ -369,7 +369,7 @@ function mailPanel(scope){
  if(m.ready)body+=btn("bindEmail('"+scope+"')",address?'更换邮箱':'绑定邮箱','primary wide')
  if(address)body+=btn("removeEmail('"+scope+"')",'解除绑定','link wide')
  if(admin){
-  body+='<div class="mail-service"><b>发件服务</b><p class="hint">'+(m.ready?'Brevo · '+esc(m.from):'尚未启用')+'</p>'+
+  body+='<div class="mail-service"><b>发件服务</b><p class="hint">Mailjet · '+(m.ready?esc(m.from):'尚未启用')+'</p>'+
    (m.configurable?btn('setupSender()',m.ready?'更换发件配置':'配置发件服务','link'):'')+'</div>'
   if(m.ready)body+='<p class="hint">等待发送 '+m.pending+' 封　发送失败 '+m.failed+' 封</p>'
   if(m.failed&&m.ready)body+=btn("post({action:'mailRetry'},'已重新加入发送队列')",'重试失败邮件','secondary wide')
@@ -380,13 +380,14 @@ function setupSender(){
  if(!state.admin)return account()
  if(!state.mail?.configurable)return mailPanel('admin')
  const setup=(state.usingDefault?'<p class="warning">当前仍在使用公开的默认密码。建议先到「管理员 → 修改密码」更改密码，再配置发信。</p>':'')+
- '<ol class="mail-steps"><li>按 Brevo 提示验证手机，再<a href="https://app.brevo.com/senders" rel="noreferrer" target="_blank">验证发件邮箱</a>，已验证可跳过。</li>'+
- '<li>打开 <a href="https://app.brevo.com/settings/keys/api" rel="noreferrer" target="_blank">API 密钥页面</a>，选择 Generate API key。密钥需要能读取发件人和发送事务邮件。</li></ol>'+
- field('Brevo API 密钥','apiKey','','password','required minlength="20" maxlength="256" autocomplete="new-password" placeholder="粘贴 API 密钥，不是邮箱密码"')+
+ '<ol class="mail-steps"><li><a href="https://app.mailjet.com/signup" rel="noreferrer" target="_blank">注册 Mailjet 免费版</a>，并<a href="https://app.mailjet.com/account/sender" rel="noreferrer" target="_blank">验证发件邮箱</a>。</li>'+
+ '<li>打开<a href="https://app.mailjet.com/account/apikeys" rel="noreferrer" target="_blank">密钥页面</a>，复制同一组 API Key 和 Secret Key。</li></ol>'+
+ field('API Key','apiKey','','password','required minlength="16" maxlength="128" autocomplete="new-password" placeholder="粘贴 Mailjet API Key"')+
+ field('Secret Key','secretKey','','password','required minlength="16" maxlength="128" autocomplete="new-password" placeholder="粘贴 Mailjet Secret Key"')+
  field('发件邮箱（选填）','from',state.mail.from,'email','maxlength="254" autocomplete="off" placeholder="留空时自动使用唯一已验证邮箱"')+
- '<p class="hint">密钥在服务器加密保存。多个发件邮箱时请指定一个。保存后可另选收件邮箱接收审批提醒。</p>'
+ '<p class="hint">仅在服务器加密保存。校验时不会实际发信。保存后请绑定管理员收件邮箱。</p>'
  modal('配置发件服务',setup,async x=>{
-  const ok=await post({action:'mailSetup',apiKey:x.apiKey.trim(),from:x.from.trim()},'发件服务已启用')
+  const ok=await post({action:'mailSetup',provider:'mailjet',apiKey:x.apiKey.trim(),secretKey:x.secretKey.trim(),from:x.from.trim()},'发件服务已启用')
   if(ok&&state.mail?.ready)state.mail.admin?mailPanel('admin'):bindEmail('admin',state.mail.from)
  },'验证并保存')
 }
@@ -395,7 +396,7 @@ function bindEmail(scope,prefill=''){
   field('收件邮箱','email',prefill,'email','required maxlength="254" autocomplete="email" placeholder="QQ、163 或学校邮箱"')+
   '<div class="code-line">'+field('邮箱验证码','code','','text','required inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" placeholder="6 位验证码"')+
   btn("sendCode('"+scope+"')",'获取验证码','secondary','id="getCode"')+'</div>'+
-  '<p class="hint" id="codeHint" role="status">验证码 10 分钟内有效。邮件由 Brevo 发送，绑定后可随时解除。'+(scope==='applicant'?'仅关联本浏览器内的申请，请勿在公共电脑绑定。':'')+'</p>',
+  '<p class="hint" id="codeHint" role="status">验证码 10 分钟内有效。邮件由 Mailjet 发送，绑定后可随时解除。'+(scope==='applicant'?'仅关联本浏览器内的申请，请勿在公共电脑绑定。':'')+'</p>',
   x=>post({action:'mailBind',scope,email:x.email.trim(),code:x.code.trim()},'绑定成功，已开启邮件通知'),'确认绑定')
 }
 async function sendCode(scope){

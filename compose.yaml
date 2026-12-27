@@ -4,7 +4,8 @@ services:
     environment:
       - RESET_SHA256
       - MAIL_SETTINGS_KEY
-      - BREVO_API_KEY
+      - MAILJET_API_KEY
+      - MAILJET_SECRET_KEY
       - MAIL_FROM
       - PUBLIC_URL
     ports:

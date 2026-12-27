@@ -1,9 +1,22 @@
 import {fork} from 'node:child_process'
 import {once} from 'node:events'
 import {createHash} from 'node:crypto'
-import {mkdtempSync,rmSync} from 'node:fs'
+import {existsSync,mkdtempSync,readFileSync,rmSync,statSync} from 'node:fs'
+import {DatabaseSync} from 'node:sqlite'
 import assert from 'node:assert/strict'
 const temp=mkdtempSync('./data-test-')
+const source=temp+'/bookings.sqlite'
+const snapshot=source+'.pre-mailjet.bak'
+function inspect(file){
+  const db=new DatabaseSync(file,{readOnly:true})
+  try{
+    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check,'ok')
+    return db.prepare('SELECT rev,data FROM state WHERE id=1').get()
+  }finally{db.close()}
+}
+function fingerprint(file){
+  return createHash('sha256').update(readFileSync(file)).digest('hex')
+}
 const phrase=crypto.randomUUID()
 const resetHash=createHash('sha256').update(phrase).digest('hex')
 let child,base,cookie=''
@@ -42,11 +55,24 @@ try{
  const booking={action:'book',day:'2099-04-20',start:540,end:600,person:'测试',note:'示例',device:1}
  assert.deepEqual(await api(booking,key),{id:1,review:'pending'})
  assert.equal((await api()).bookings[0].review,'pending')
+ assert.deepEqual(await api({...booking,start:600,end:660}),{id:2,review:'approved'})
  await stop()
+ assert.ok(!existsSync(snapshot))
+ const before=inspect(source)
  cookie=''
  await start()
+ assert.equal(statSync(snapshot).mode&0o777,0o600)
+ const backup=inspect(snapshot)
+ const saved=JSON.parse(backup.data)
+ assert.ok(saved.pass&&saved.salt)
+ assert.deepEqual(saved.bookings.map(b=>b.review),['pending','approved'])
+ assert.ok(backup.rev===before.rev&&backup.data===before.data)
+ const live=inspect(source)
+ assert.ok(live.rev===before.rev&&live.data===before.data)
+ const originalBackup=fingerprint(snapshot)
  const state=await api()
- assert.equal(state.bookings.length,0)
+ assert.equal(state.bookings.length,1)
+ assert.equal(state.bookings[0].id,2)
  const pending=(await api(undefined,key)).bookings[0]
  assert.equal(pending.mine,true)
  assert.equal(pending.review,'pending')
@@ -91,7 +117,10 @@ try{
  assert.equal(restored.bookings[0].note,booking.note)
  assert.ok(!JSON.stringify(restored).includes(resetHash))
  assert.deepEqual(await api({action:'logout'}),{})
- console.log('HTTP, password reset and SQLite persistence checks passed')
+ assert.equal(fingerprint(snapshot),originalBackup)
+ assert.ok(inspect(source).rev>backup.rev)
+ assert.equal(statSync(snapshot).mode&0o777,0o600)
+ console.log('HTTP, password reset, SQLite persistence and snapshot checks passed')
 }finally{
  await stop()
  rmSync(temp,{recursive:true})

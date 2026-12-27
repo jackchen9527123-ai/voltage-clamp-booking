@@ -193,9 +193,10 @@ export function createMail(db){
    check(admin,'请先登录管理员账号')
    if(x.action==='mailSetup'){
     check(service?.status().configurable,'当前不允许通过网页设置邮件服务')
-    check(typeof x.apiKey==='string'&&/^\S{1,1024}$/.test(x.apiKey),'请输入有效的 API 密钥')
+    check(x.provider==='mailjet','发件服务已更新，请刷新页面后配置 Mailjet')
+    check(typeof x.apiKey==='string'&&typeof x.secretKey==='string','请填写 Mailjet 的两项密钥')
     const from=x.from===''||x.from===undefined?'':address(x.from)
-    try{await service.configure(x.apiKey,from)}
+    try{await service.configure(x.apiKey,x.secretKey,from)}
     catch(e){
      if(e instanceof MailSetupError)throw e
      throw new Error('邮件服务设置失败，请检查密钥及发件邮箱')

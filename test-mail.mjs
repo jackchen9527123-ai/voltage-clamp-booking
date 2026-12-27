@@ -11,12 +11,12 @@ Date.now=()=>now
 const advance=minutes=>{now+=minutes*60_000}
 const messages=[]
 const info={ready:false,configurable:true,from:''}
-const key=crypto.randomUUID(),from='service@example.invalid'
+const key=crypto.randomUUID(),privateKey=crypto.randomUUID(),from='service@example.invalid'
 let fail=false
 const sender={
  status:()=>info,
- async configure(secret,email){
-  if(secret!==key)throw Error('bad '+secret)
+ async configure(publicKey,secret,email){
+  if(publicKey!==key||secret!==privateKey)throw Error('bad '+secret)
   Object.assign(info,{ready:true,from:email})
  },
  async send(message){
@@ -37,11 +37,12 @@ function client(bookingKey){
   const json=await res.json()
   assert.equal(typeof json==='string',!res.ok)
   assert.ok(!JSON.stringify(json).includes(key))
+  assert.ok(!JSON.stringify(json).includes(privateKey))
   return json
  }
 }
 const admin=client(),alice=client(crypto.randomUUID()),bob=client(crypto.randomUUID()),guest=client()
-const setup={action:'mailSetup',apiKey:key,from}
+const setup={action:'mailSetup',provider:'mailjet',apiKey:key,secretKey:privateKey,from}
 const request=(email,scope='applicant')=>({action:'mailCode',email,scope})
 const bind=(params,code)=>({...params,action:'mailBind',code})
 const unbind={scope:'applicant',action:'mailUnbind'}
@@ -66,6 +67,8 @@ try{
  assert.match(await alice(mailA),/配置/)
  assert.equal(messages.length,0)
  await ok(admin({action:'login',password:'admin'}))
+ assert.match(await admin({action:'mailSetup',apiKey:key,from}),/刷新/)
+ assert.match(await admin({...setup,secretKey:undefined}),/密钥/)
  assert.match(await admin({...setup,apiKey:'fake'}),/设置失败/)
  await ok(admin(setup))
  assert.equal((await admin()).mail.from,from)
