@@ -79,9 +79,9 @@ try{
  const snapshot=async()=>{
   const {users}=await admin(listing)
   assert.deepEqual(users.sort((a,b)=>a.phone.localeCompare(b.phone)),[
-   {username:'尚未预约',phone:'13700137000',bookingCount:0},
-   {username,phone,bookingCount:5},
-   {username:second.username,phone:'13900139000',bookingCount:1}
+   {username:'尚未预约',phone:'13700137000',bookingCount:0,disabled:false},
+   {username,phone,bookingCount:5,disabled:false},
+   {username:second.username,phone:'13900139000',bookingCount:1,disabled:false}
   ])
   const view=await admin()
   assert.deepEqual(view.bookings.filter(b=>b.username===username).map(b=>b.id),[1,2,3,4,5])
@@ -150,7 +150,7 @@ try{
  const results=await Promise.all(devices.map(api=>api({...temporary,newpass},null)))
  assert.equal(results.filter(r=>typeof r==='string').length,1)
  const updated=devices[results.findIndex(r=>typeof r!=='string')]
- assert.deepEqual((await updated()).user,{username,phone})
+ assert.deepEqual((await updated()).user,{username,phone,disabled:false})
  await guest({...temporary,newpass:randomUUID()},false)
  await guest(oldLogin,false)
  await guest(login(newpass))

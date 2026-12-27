@@ -139,7 +139,7 @@ function feedbackForm(id){
    if(form.isConnected)dlg.close()
    await refresh()
    const left=dueFeedback().length
-   toast(left?'提交成功，还有 '+left+' 条反馈待补交':'反馈已提交，可以再次预约')
+   toast(left?'提交成功，还有 '+left+' 条反馈待补交':state.user?.disabled?'反馈已提交，预约权限仍由管理员管理':'反馈已提交，可以再次预约')
   }catch(e){
    if(form.isConnected)fail(/[\u4e00-\u9fa5]/.test(e.message)?e.message:'提交未确认，请检查网络后重试')
   }finally{

@@ -110,7 +110,7 @@ try{
   await guest({...register,...invalid},false)
  }
  await alice({...register,phone:'+86 138-0013-8000',admin:true,ownerHash:oldOwner})
- const profile={username,phone}
+ const profile={username,phone,disabled:false}
  const first=await alice()
  assert.deepEqual(first.user,profile)
  assert.equal(first.admin,false)

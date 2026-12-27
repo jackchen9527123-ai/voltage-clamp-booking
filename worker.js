@@ -69,7 +69,7 @@ function checkFeedbackGate(bookings,feedback,owner,phone,admin,now){
 }
 
 function visibleBookings(bookings,admin,owner,feedback,accounts){
- const names=new Map()
+ const profiles=new Map()
  const now=Date.now()
  let reports
  const visible=[]
@@ -84,8 +84,10 @@ function visibleBookings(bookings,admin,owner,feedback,accounts){
     else booking.feedbackDue=true
    }
    if(admin&&ownerHash){
-    if(!names.has(ownerHash))names.set(ownerHash,accounts.byOwner(ownerHash)?.username)
-    if(names.get(ownerHash))booking.username=names.get(ownerHash)
+    if(!profiles.has(ownerHash))profiles.set(ownerHash,accounts.byOwner(ownerHash))
+    const profile=profiles.get(ownerHash)
+    if(profile)booking.username=profile.username
+    if(profile?.disabled)booking.bookingDisabled=true
    }
    visible.push({...booking,mine})
   }else if(publicBooking(booking)){
@@ -122,6 +124,11 @@ function publish(bookings,booking){
  }
 }
 
+function checkBookingAccess(accounts,owner,admin){
+ check(!accounts.isDisabled(owner),admin?'该用户已禁用预约，请在「用户管理」解除禁用后再操作。':
+  '当前账号已禁用预约，如需恢复请联系管理员。')
+}
+
 function updateBookings(state,x,admin,user,field,feedback,accounts){
  const {bookings}=state
  const {action,id}=x
@@ -151,6 +158,7 @@ function updateBookings(state,x,admin,user,field,feedback,accounts){
    original.review='rejected'
    original.reason=x.reason==null?'':field('reason',120,false)
   }else{
+   checkBookingAccess(accounts,original.ownerHash,true)
    checkSlot(state,original,original,today,minute)
    // An application submitted before a previous slot ended may now be blocked.
    checkFeedbackGate(bookings,feedback,original.ownerHash,original.phone,true,timestamp)
@@ -168,10 +176,11 @@ function updateBookings(state,x,admin,user,field,feedback,accounts){
   check(original&&!original.canceled&&original.review==='approved'&&upcoming(original.start),'只能修改尚未开始的已批准预约')
  }
  const {day,start,end,device}=x
+ const applicant=original?accounts.byOwner(original.ownerHash):admin?accounts.byName(x.username):user
+ checkBookingAccess(accounts,applicant?.owner,admin)
  const contact=bookingContact(x,original)
  check(!contact.invalid,contact.message)
  const slot={day,start,end,device,...contact,note:field('note',200,false)}
- const applicant=original?accounts.byOwner(original.ownerHash):admin?accounts.byName(x.username):user
  if(!original)check(applicant,admin?'请填写预约人已注册的用户名':'请先登录个人账号')
  if(applicant)check(applicant.phone===contact.phone,'手机号码必须与申请人注册手机号一致')
  checkSlot(state,slot,original,today,minute)
@@ -248,7 +257,7 @@ export default {async fetch(req,env){
  const user=admin?null:env.accounts.session(token)
  const owner=user?.owner
  if(!feedbackRoute&&req.method==='GET')return send({
-  user:user?{username:user.username,phone:user.phone}:null,
+  user:user?{username:user.username,phone:user.phone,disabled:env.accounts.isDisabled(owner)}:null,
   admin,usingDefault:admin&&!s.pass,devices:s.devices,bookings:visibleBookings(s.bookings,admin,owner,env.feedback,env.accounts),
   mail:env.mail?.status(env.sender,admin,owner)??{ready:false,admin:'',applicant:''}
  })
@@ -273,6 +282,10 @@ export default {async fetch(req,env){
    headers['Set-Cookie']=result
   }
   return send({})
+ }
+ if(a==='adminSetDisabled'){
+  check(admin,'请先登录管理员账号')
+  return send(env.accounts.setDisabled(x.username,x.disabled,row.rev,s.sessions[token]))
  }
  if(a==='adminUsers'){
   check(admin&&s.sessions[token]>Date.now()&&(await db.prepare('SELECT rev FROM state WHERE id=1').first())?.rev===row.rev,
@@ -357,11 +370,19 @@ export default {async fetch(req,env){
    ))
   }
  }
- const write=db.prepare('INSERT INTO state VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data,rev=excluded.rev WHERE state.rev=?').bind((row?.rev||0)+1,JSON.stringify(s),row?.rev||0)
+ // Recheck in the same SQLite statement as the write in case a second
+ // connection disabled this account after validation. Keep the mail queue atomic.
+ const targetId=a==='book'?response.id:a==='approve'?x.id:null
+ const targetOwner=targetId==null?null:s.bookings.find(b=>b.id===targetId)?.ownerHash
+ const write=db.prepare(`INSERT INTO state SELECT 1,?,?
+  WHERE NOT EXISTS(SELECT 1 FROM booking_blocks WHERE owner=?)
+  ON CONFLICT(id) DO UPDATE SET data=excluded.data,rev=excluded.rev WHERE state.rev=?`)
+  .bind((row?.rev||0)+1,JSON.stringify(s),targetOwner??null,row?.rev||0)
  let result
  if(resetProof||(!error&&a==='password'&&env.mail))result=env.mail.commitPassword(write,resetProof)
  else if(events.length&&env.mail)result=env.mail.commit(write,events)
  else result=await write.run()
+ if(!result.meta.changes&&targetOwner)checkBookingAccess(env.accounts,targetOwner,admin)
  check(result.meta.changes,'排期刚刚发生变更，请刷新重试')
  return error?send(error,403):send(response)
  }catch(e){

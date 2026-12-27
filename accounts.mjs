@@ -44,13 +44,19 @@ export function createAccounts(db){
       owner TEXT PRIMARY KEY NOT NULL REFERENCES accounts(owner) ON DELETE CASCADE,
       salt BLOB NOT NULL, hash BLOB NOT NULL, expires INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS booking_blocks (
+      owner TEXT PRIMARY KEY NOT NULL REFERENCES accounts(owner) ON DELETE CASCADE,
+      since INTEGER NOT NULL
+    );
     CREATE INDEX IF NOT EXISTS account_session_owner ON account_sessions(owner);
     CREATE INDEX IF NOT EXISTS account_session_expiry ON account_sessions(expires);
     COMMIT;
   `)
   const run=(sql,...args)=>db.prepare(sql).run(...args)
   const get=(sql,...args)=>db.prepare(sql).get(...args)
-  const summary='SELECT owner,username,phone FROM accounts'
+  const summary=`SELECT owner,username,phone,
+    EXISTS(SELECT 1 FROM booking_blocks b WHERE b.owner=accounts.owner) AS disabled FROM accounts`
+  const isDisabled=owner=>!!owner&&!!get('SELECT 1 FROM booking_blocks WHERE owner=?',owner)
   const byName=name=>get(summary+' WHERE folded=?',normalize(name).toLowerCase())
   const byOwner=owner=>owner&&get(summary+' WHERE owner=?',owner)
   const session=token=>get(`SELECT a.owner,a.username,a.phone FROM account_sessions s
@@ -79,7 +85,22 @@ export function createAccounts(db){
     const counts=new Map()
     for(const b of bookings)if(b.ownerHash)counts.set(b.ownerHash,(counts.get(b.ownerHash)||0)+1)
     return db.prepare(summary+' ORDER BY created DESC,folded').all()
-      .map(({owner,username,phone})=>({username,phone,bookingCount:counts.get(owner)||0}))
+      .map(({owner,username,phone,disabled})=>({username,phone,disabled:!!disabled,bookingCount:counts.get(owner)||0}))
+  }
+
+  // Only booking permission changes. Never remove sessions, reservations or reports.
+  function setDisabled(username,disabled,rev,adminExpires){
+    check(typeof disabled==='boolean','请选择有效的禁用状态')
+    return transaction(()=>{
+      check(adminExpires>Date.now()&&get('SELECT rev FROM state WHERE id=1')?.rev===rev,
+        '管理员登录或预约数据已更新，请刷新后重试')
+      const account=byName(username)
+      check(account,'找不到该注册用户，请刷新后重试')
+      if(disabled)run('INSERT INTO booking_blocks(owner,since) VALUES(?,?) ON CONFLICT(owner) DO NOTHING',
+        account.owner,Date.now())
+      else run('DELETE FROM booking_blocks WHERE owner=?',account.owner)
+      return {disabled}
+    })
   }
 
   async function resetUser(username,rev,adminExpires){
@@ -177,5 +198,5 @@ export function createAccounts(db){
       return issue(row.owner,token)
     })
   }
-  return {session,byName,byOwner,logout,authenticate,list,resetUser}
+  return {session,byName,byOwner,logout,authenticate,list,resetUser,isDisabled,setDisabled}
 }

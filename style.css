@@ -433,3 +433,9 @@ input[readonly]{color:#525260;background:#f7f7fa}
  .directory-row{font-size:14px;gap:7px;padding-inline:0}
  .directory-avatar{width:30px;height:30px}
 }
+.directory-disabled{display:block;flex:none;width:fit-content;margin-left:auto;padding:3px 9px;border-radius:20px;background:#ffefef;color:#b82220;font-size:12px;font-weight:600}
+.directory-count .directory-disabled{margin-bottom:4px}
+.managed-actions{display:flex;gap:10px;margin-bottom:12px}
+.managed-actions button{flex:1;min-height:42px;font-size:14px;font-weight:550;border-radius:12px}
+.managed-actions .link{background:var(--tint)}
+.managed-actions .danger{color:#b82220}

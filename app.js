@@ -62,6 +62,10 @@ async function refresh(force=true,error=null){
    toast('登录状态已更新')
   }
   state=next
+  if(state.user?.disabled){
+   range=null
+   if(dlg.open&&dlg.querySelector('.formdevice'))dlg.close()
+  }
   if((!state.admin&&tab===3)||(!state.user&&tab===1)){tab=0;filter='全部';query=''}
   if(!same&&dlg.open&&$('#mailQuota')){
    if(!state.admin)dlg.close()
@@ -143,6 +147,7 @@ function dueFeedback(){
  return state.bookings.filter(b=>b.mine&&b.feedbackDue).sort((a,b)=>b.day.localeCompare(a.day)||b.end-a.end)
 }
 function bookingButton(disabled=false){
+ if(state.user?.disabled)return btn('','预约已禁用','primary','disabled')
  const blocked=!state.admin&&dueFeedback().length>0
  const guest=!state.admin&&!state.user
  const label=blocked?'先补交反馈':state.admin?'新建预约':guest?'登录预约':'申请预约'
@@ -152,7 +157,7 @@ function feedbackPrompt(due){
  if(tab>1||!due.length)return ''
  const b=due[0]
  return '<section class="feedback-prompt" aria-label="使用反馈提醒"><div><b>有 '+due.length+' 条使用反馈待提交</b>'+
-  '<small>'+esc(b.day)+' · '+times(b)+'</small><small>补齐反馈后才能再次预约。</small></div>'+
+  '<small>'+esc(b.day)+' · '+times(b)+'</small>'+(state.user?.disabled?'':'<small>补齐反馈后才能再次预约。</small>')+'</div>'+
   btn('feedbackForm('+b.id+')','填写反馈','primary','aria-haspopup="dialog"')+'</section>'
 }
 function draw(){
@@ -172,6 +177,7 @@ function draw(){
  const cursor=focused?$('#query').selectionStart:null
  main.innerHTML=(state.usingDefault?'<div class="reminder">请尽快修改默认管理员密码。'+btn("account('password')",'修改密码','link')+'</div>':'')+
   '<div class="title"><h1>'+title+'</h1>'+(!tab?switcher:'<div class="page-actions">'+exportButton+action+'</div>')+'</div>'+
+  (state.user?.disabled?'<section class="feedback-prompt" role="status"><div><b>当前账号已禁用预约</b><small>已批准的预约仍有效。你可以查看记录和提交反馈，如需恢复预约请联系管理员。</small></div></section>':'')+
   feedbackPrompt(due)+(tab===0?'<div class="layout"><aside>'+instrument()+mini()+guide()+'</aside><section class="schedule">'+calendar()+'</section></div>':records())
  if(tab!==0)renderBookingList()
  if(focused&&$('#query')){$('#query').focus({preventScroll:true});$('#query').setSelectionRange(cursor,cursor)}
@@ -181,6 +187,7 @@ function instrument(){
  return '<section class="summary">'+$('#instrument').innerHTML+'<div><div class="availability '+(d.active?'':'paused')+'">'+(d.active?'开放预约':'暂停预约')+'</div><h2>'+esc(d.name)+'</h2>'+(d.model?'<small>'+esc(d.model)+'</small>':'')+'<div class="hours">'+icon('clock')+'08:00 – 22:00</div></div>'+(state.admin?btn('equipment()',icon('edit'),'edit','aria-label="仪器设置"'):'')+'</section>'
 }
 function guide(){
+ if(state.user?.disabled)return '<div class="guide"><b>'+icon('info')+'预约须知</b><p>在「我的申请」中查看原预约、导出记录或填写使用反馈。</p></div>'
  return '<div class="guide"><b>'+icon('info')+'预约须知</b><p>每格 30 分钟，按北京时间显示。点击首尾两格，选择连续时段。</p><p>'+(state.admin?'管理员可为已注册用户新建预约，提交后直接生效。':'注册并登录后可提交预约。获批后生效，进度见「我的申请」。')+'</p><p>使用结束后，请在「我的申请」填写仪器状态，提交反馈后即可再次预约。照片选填。</p></div>'
 }
 function mini(){
@@ -224,7 +231,7 @@ function slotPerson(b){
  return b?'<small class="slot-person">'+esc(b.person)+'</small>':''
 }
 function slot(m){
- const b=occupied(date,m,m+30),disabled=past(date,m)||!device().active
+ const b=occupied(date,m,m+30),disabled=state.user?.disabled||past(date,m)||!device().active
  const selected=range&&m>=range.start&&m<range.end
  const label=time(m)+' – '+time(m+30)
  return btn(b?'detail('+b.id+')':'pick('+m+')',time(m)+'<span> – '+time(m+30)+'</span>'+slotPerson(b),
@@ -232,7 +239,7 @@ function slot(m){
   'data-slot="'+m+'" aria-label="'+label+(b?' 已预约，'+esc(b.person):'')+'" '+(b?'title="'+esc(b.person)+' · 查看预约"':disabled?'disabled':'aria-pressed="'+!!selected+'"'))
 }
 function pick(m){
- if(past(date,m)||!device().active||occupied(date,m,m+30))return refresh()
+ if(state.user?.disabled||past(date,m)||!device().active||occupied(date,m,m+30))return refresh()
  if(!range||range.end-range.start>30)range={start:m,end:m+30}
  else if(m===range.start)range=null
  else{
@@ -252,6 +259,7 @@ function paintSelection(){
  $('.selection').innerHTML=selection()
 }
 function selection(){
+ if(state.user?.disabled)return '<div>原预约仍可查看</div>'+btn('go(1)',icon('list')+'我的申请','primary')
  let line=device().active?'请选择预约时段':'仪器暂停预约'
  if(past(date,1290))line='当天已无可选时段'
  if(range)line='<b>'+times(range)+'</b><small>共 '+duration(range.start,range.end)+'</small>'+btn('range=null;paintSelection()','清空','link')
@@ -271,6 +279,7 @@ function field(label,key,val='',type='text',extra='required maxlength="128"'){
 function options(a,v){return a.map(([key,label])=>'<option value="'+key+'" '+(key==v?'selected':'')+'>'+esc(label)+'</option>').join('')}
 function book(b){
  if(!state.user&&!state.admin)return userAccess(false,()=>book())
+ if(state.user?.disabled||b?.bookingDisabled)return toast('该账号已禁用预约')
  if(!b&&!state.admin){
   const due=dueFeedback()
   if(due.length)return feedbackForm(due[0].id)
@@ -462,10 +471,12 @@ function detail(id){
   const other=conflicts(b.day,b.start,b.end).length-1
   if(other>0)extra='<p class="warning">批准将自动驳回另外 '+other+' 条时间冲突的申请。</p>'
   if(!device().active)extra='<p class="warning">仪器暂停预约，请先开放预约再批准。</p>'
-  actions=btn('reject('+id+')','驳回','danger')+btn("post({action:'approve',id:"+id+"},'已批准预约')",icon('check')+'批准','primary',device().active?'':'disabled')
+  if(b.bookingDisabled)extra='<p class="warning">该用户已禁用预约。请先在「用户管理」解除禁用，再批准未过期的申请。</p>'
+  actions=btn('reject('+id+')','驳回','danger')+btn("post({action:'approve',id:"+id+"},'已批准预约')",icon('check')+'批准','primary',device().active&&!b.bookingDisabled?'':'disabled')
  }else if(state.admin&&approved(b)&&!past(b.day,b.end)){
-  actions=btn('cancelBooking('+id+')','取消预约','danger')+(!past(b.day,b.start)?btn('book(find('+id+'))','修改预约','primary'):'')
- }else if(pending(b))extra='<p class="hint">正在等待管理员审批，尚未占用此时段。</p>'
+  if(b.bookingDisabled)extra='<p class="warning">该用户已禁用预约。本次预约仍有效，解除禁用后才能修改预约。</p>'
+  actions=btn('cancelBooking('+id+')','取消预约','danger')+(!b.bookingDisabled&&!past(b.day,b.start)?btn('book(find('+id+'))','修改预约','primary'):'')
+ }else if(pending(b))extra=state.user?.disabled?'<p class="hint">申请已保留。解除禁用后，管理员可在开始时间前审批。</p>':'<p class="hint">正在等待管理员审批，尚未占用此时段。</p>'
  else if(status(b)==='已过期')extra='<p class="hint">开始前未获批准，请重新申请。</p>'
  const pairs=[['申请编号','#'+b.id],['仪器',device().name],['申请人',b.person],['预约日期',b.day+' 周'+week[weekday(b.day)]],['使用时间',times(b)]]
  const privateView=b.mine||state.admin
@@ -480,7 +491,7 @@ function detail(id){
   actions=btn('feedbackView('+id+')','查看使用反馈','primary','aria-haspopup="dialog"')
  }else if(privateView&&b.feedbackDue){
   if(b.mine){
-   extra='<p class="hint feedback-explain">本次预约已结束，请填写仪器状态。照片选填，所有反馈补齐后即可再次预约。</p>'
+   extra='<p class="hint feedback-explain">本次预约已结束，请填写仪器状态。照片选填。</p>'
    actions=btn('feedbackForm('+id+')','填写使用反馈','primary','aria-haspopup="dialog"')
   }else extra='<p class="hint feedback-explain">本次预约已结束，等待申请人提交使用反馈。</p>'
  }
@@ -782,7 +793,7 @@ function mailRoute(){
  else if(/^unsubscribe=[0-9a-f-]{36}$/i.test(route))removeEmail(route.slice('unsubscribe='.length))
 }
 function help(){
- modal('预约帮助','<p>首次预约请在右上角选择「登录 / 注册」，使用本人手机号、用户名和密码注册。下次可用用户名或手机号登录，手机和电脑都能查看自己的申请。公共设备用完请退出登录。</p><p>开放时段为北京时间 08:00 至 22:00。点击第一格和最后一格，即可选择连续时段。也可在申请表中调整时间。</p><p>新预约请填写真实姓名，手机号由账号自动带入。预约获批后，所有访客都能看到完整姓名。在日历或预约记录中打开详情，点击「查看手机号」即可联系预约人。请仅用于协调预约。</p><p>到达预约结束时间后，在「我的申请」选择待反馈记录，填写仪器状态。如有异常，请说明情况。照片选填。补齐所有待反馈记录后即可再次预约。反馈和照片仅申请人及管理员可以查看，点击照片可双指或滚轮缩放。</p><p>个人申请获批后才会出现在日历上。管理员批准一份申请后，系统会驳回同时段的其他申请。开始前未获批准的申请会过期。</p><p>登录后打开「我的申请」，可查看进度或按时间段导出 Excel。导出包含仪器状态和情况说明。注册前的预约需联系管理员，核实身份后逐条关联。</p><p>如需取消或修改，请联系管理员。管理员登录后可审批申请、为已注册用户新建预约，或在「预约记录」导出指定时间段的记录。在旧预约详情中点击「关联个人账号」，核实本人后即可关联。</p><p>管理员可在「管理员 → 用户管理」按用户名或手机号查找用户，查看该账号的预约记录。个人忘记密码时，请联系管理员核实身份并重置密码。临时密码在 30 分钟内有效，登录后需设置新密码。</p><p>申请人可在「我的申请」绑定邮箱，接收审批结果，也可随时解除绑定。</p><p>管理员可在「邮件通知」绑定邮箱并查看邮件额度。暂停新申请提醒后，仍可用此邮箱找回密码。更换管理员邮箱或发件配置时，需先通过原邮箱验证。</p><p>忘记管理员密码时，请在登录页选择「忘记密码？」并用已绑定的管理员邮箱接收验证码。未绑定或无法收件，请联系站点维护者。</p>')
+ modal('预约帮助','<p>首次预约请在右上角选择「登录 / 注册」，使用本人手机号、用户名和密码注册。下次可用用户名或手机号登录，手机和电脑都能查看自己的申请。公共设备用完请退出登录。</p><p>开放时段为北京时间 08:00 至 22:00。点击第一格和最后一格，即可选择连续时段。也可在申请表中调整时间。</p><p>新预约请填写真实姓名，手机号由账号自动带入。预约获批后，所有访客都能看到完整姓名。在日历或预约记录中打开详情，点击「查看手机号」即可联系预约人。请仅用于协调预约。</p><p>到达预约结束时间后，在「我的申请」选择待反馈记录，填写仪器状态。如有异常，请说明情况。照片选填。补齐所有待反馈记录后即可再次预约。反馈和照片仅申请人及管理员可以查看，点击照片可双指或滚轮缩放。</p><p>个人申请获批后才会出现在日历上。管理员批准一份申请后，系统会驳回同时段的其他申请。开始前未获批准的申请会过期。</p><p>登录后打开「我的申请」，可查看进度或按时间段导出 Excel。导出包含仪器状态和情况说明。注册前的预约需联系管理员，核实身份后逐条关联。</p><p>如需取消或修改，请联系管理员。管理员登录后可审批申请、为已注册用户新建预约，或在「预约记录」导出指定时间段的记录。在旧预约详情中点击「关联个人账号」，核实本人后即可关联。</p><p>管理员可在「管理员 → 用户管理」按用户名或手机号查找用户，查看该账号的预约记录，也可以禁用或解除禁用用户的预约权限。禁用期间已批准的预约保留，仍可查看记录和提交反馈。个人忘记密码时，请联系管理员核实身份并重置密码。临时密码在 30 分钟内有效，登录后需设置新密码。</p><p>申请人可在「我的申请」绑定邮箱，接收审批结果，也可随时解除绑定。</p><p>管理员可在「邮件通知」绑定邮箱并查看邮件额度。暂停新申请提醒后，仍可用此邮箱找回密码。更换管理员邮箱或发件配置时，需先通过原邮箱验证。</p><p>忘记管理员密码时，请在登录页选择「忘记密码？」并用已绑定的管理员邮箱接收验证码。未绑定或无法收件，请联系站点维护者。</p>')
 }
 dlg.addEventListener('cancel',e=>{if(saving)e.preventDefault()})
 dlg.addEventListener('close',()=>{if(!dlg.open)dlg.replaceChildren()})
