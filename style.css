@@ -439,3 +439,16 @@ input[readonly]{color:#525260;background:#f7f7fa}
 .managed-actions button{flex:1;min-height:42px;font-size:14px;font-weight:550;border-radius:12px}
 .managed-actions .link{background:var(--tint)}
 .managed-actions .danger{color:#b82220}
+.managed-block{margin-bottom:8px;padding:10px 14px 4px;background:#fff3de;color:#824600;border-radius:12px}
+.managed-block .link{font-size:14px;font-weight:550;min-height:40px;padding-inline:0;gap:5px}
+.managed-block .link svg{width:16px;height:16px}
+.block-form [hidden]{display:none}
+.block-form input[type=datetime-local]{max-width:100%;appearance:none;line-height:24px}
+.block-form #blockPreview{margin-top:-8px;color:#525260;font-variant-numeric:tabular-nums}
+.block-form .warning{line-height:1.55;font-size:13px}
+.block-form~footer .danger{background:#c52b28;color:#fff;transition-property:opacity}
+@media(max-height:740px){
+ .block-form label{margin-block:11px}
+ .block-form .warning{margin:10px 0 0}
+ dialog:has(.block-form) footer{margin-top:12px}
+}

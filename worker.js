@@ -245,7 +245,7 @@ async function startSession(state,headers){
 export default {async fetch(req,env){
  const path=new URL(req.url).pathname,feedbackRoute=path==='/api/feedback'
  if(!feedbackRoute&&path!='/api')return new Response(page,{headers:{'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store'}})
- const headers={'Cache-Control':'no-store'}
+ const headers={'Cache-Control':'no-store','X-Server-Time':String(Date.now())}
  const send=(res,status=200)=>Response.json(res,{status,headers})
  try{
  const db=env.DB
@@ -257,7 +257,7 @@ export default {async fetch(req,env){
  const user=admin?null:env.accounts.session(token)
  const owner=user?.owner
  if(!feedbackRoute&&req.method==='GET')return send({
-  user:user?{username:user.username,phone:user.phone,disabled:env.accounts.isDisabled(owner)}:null,
+  user:user?{username:user.username,phone:user.phone,...env.accounts.access(owner)}:null,
   admin,usingDefault:admin&&!s.pass,devices:s.devices,bookings:visibleBookings(s.bookings,admin,owner,env.feedback,env.accounts),
   mail:env.mail?.status(env.sender,admin,owner)??{ready:false,admin:'',applicant:''}
  })
@@ -285,7 +285,7 @@ export default {async fetch(req,env){
  }
  if(a==='adminSetDisabled'){
   check(admin,'请先登录管理员账号')
-  return send(env.accounts.setDisabled(x.username,x.disabled,row.rev,s.sessions[token]))
+  return send(env.accounts.setDisabled(x.username,x.disabled,row.rev,s.sessions[token],x))
  }
  if(a==='adminUsers'){
   check(admin&&s.sessions[token]>Date.now()&&(await db.prepare('SELECT rev FROM state WHERE id=1').first())?.rev===row.rev,
@@ -375,9 +375,9 @@ export default {async fetch(req,env){
  const targetId=a==='book'?response.id:a==='approve'?x.id:null
  const targetOwner=targetId==null?null:s.bookings.find(b=>b.id===targetId)?.ownerHash
  const write=db.prepare(`INSERT INTO state SELECT 1,?,?
-  WHERE NOT EXISTS(SELECT 1 FROM booking_blocks WHERE owner=?)
+  WHERE NOT EXISTS(SELECT 1 FROM booking_blocks WHERE owner=? AND (expires IS NULL OR expires>?))
   ON CONFLICT(id) DO UPDATE SET data=excluded.data,rev=excluded.rev WHERE state.rev=?`)
-  .bind((row?.rev||0)+1,JSON.stringify(s),targetOwner??null,row?.rev||0)
+  .bind((row?.rev||0)+1,JSON.stringify(s),targetOwner??null,Date.now(),row?.rev||0)
  let result
  if(resetProof||(!error&&a==='password'&&env.mail))result=env.mail.commitPassword(write,resetProof)
  else if(events.length&&env.mail)result=env.mail.commit(write,events)

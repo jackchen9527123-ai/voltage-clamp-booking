@@ -4,6 +4,7 @@ import {promisify} from 'node:util'
 const derive=promisify(scrypt)
 const lifetime=30*24*60*60
 const minute=60000
+const lastExpiry=Date.parse('9999-12-31T23:59:59.999+08:00')
 const loginError='用户名、手机号或密码不正确'
 const busy='操作过于频繁，请稍后再试'
 const requireLogin='请先登录个人账号'
@@ -26,6 +27,8 @@ function newPassword(value){
   return value
 }
 
+export const hasBlockExpiry=db=>!!db.prepare("SELECT 1 FROM pragma_table_info('booking_blocks') WHERE name='expires'").get()
+
 export function createAccounts(db){
   db.exec(`
     BEGIN IMMEDIATE;
@@ -46,19 +49,31 @@ export function createAccounts(db){
     );
     CREATE TABLE IF NOT EXISTS booking_blocks (
       owner TEXT PRIMARY KEY NOT NULL REFERENCES accounts(owner) ON DELETE CASCADE,
-      since INTEGER NOT NULL
+      since INTEGER NOT NULL, reason TEXT NOT NULL DEFAULT '', expires INTEGER
     );
     CREATE INDEX IF NOT EXISTS account_session_owner ON account_sessions(owner);
     CREATE INDEX IF NOT EXISTS account_session_expiry ON account_sessions(expires);
-    COMMIT;
   `)
+  // Preserve old blocks as manual releases; add both fields in this transaction.
+  if(!hasBlockExpiry(db))db.exec(`
+    ALTER TABLE booking_blocks ADD COLUMN reason TEXT NOT NULL DEFAULT '';
+    ALTER TABLE booking_blocks ADD COLUMN expires INTEGER;
+  `)
+  db.exec('COMMIT')
   const run=(sql,...args)=>db.prepare(sql).run(...args)
   const get=(sql,...args)=>db.prepare(sql).get(...args)
-  const summary=`SELECT owner,username,phone,
-    EXISTS(SELECT 1 FROM booking_blocks b WHERE b.owner=accounts.owner) AS disabled FROM accounts`
-  const isDisabled=owner=>!!owner&&!!get('SELECT 1 FROM booking_blocks WHERE owner=?',owner)
-  const byName=name=>get(summary+' WHERE folded=?',normalize(name).toLowerCase())
-  const byOwner=owner=>owner&&get(summary+' WHERE owner=?',owner)
+  // An expired block has no effect, even on the first request after a restart.
+  const active='(expires IS NULL OR expires>?)'
+  const summary=`SELECT a.owner,a.username,a.phone,b.owner IS NOT NULL AS disabled
+    FROM accounts a LEFT JOIN booking_blocks b ON b.owner=a.owner AND ${active}`
+  const byName=name=>get(summary+' WHERE a.folded=?',Date.now(),normalize(name).toLowerCase())
+  const byOwner=owner=>owner&&get(summary+' WHERE a.owner=?',Date.now(),owner)
+  const block=owner=>owner&&get('SELECT reason,expires FROM booking_blocks WHERE owner=? AND '+active,owner,Date.now())
+  const isDisabled=owner=>!!block(owner)
+  const permission=row=>row?.reason!=null
+    ?{disabled:true,disabledReason:row.reason,disabledUntil:row.expires}
+    :{disabled:false}
+  const access=owner=>permission(block(owner))
   const session=token=>get(`SELECT a.owner,a.username,a.phone FROM account_sessions s
     JOIN accounts a USING(owner) WHERE s.token=? AND s.expires>?`,token,Date.now())
   const logout=token=>run('DELETE FROM account_sessions WHERE token=?',token)
@@ -84,22 +99,44 @@ export function createAccounts(db){
     // Count by immutable account ID. A matching phone or name cannot establish ownership.
     const counts=new Map()
     for(const b of bookings)if(b.ownerHash)counts.set(b.ownerHash,(counts.get(b.ownerHash)||0)+1)
-    return db.prepare(summary+' ORDER BY created DESC,folded').all()
-      .map(({owner,username,phone,disabled})=>({username,phone,disabled:!!disabled,bookingCount:counts.get(owner)||0}))
+    return db.prepare(`SELECT a.owner,a.username,a.phone,b.reason,b.expires
+      FROM accounts a LEFT JOIN booking_blocks b ON b.owner=a.owner AND ${active}
+      ORDER BY a.created DESC,a.folded`).all(Date.now())
+      .map(row=>({username:row.username,phone:row.phone,...permission(row),bookingCount:counts.get(row.owner)||0}))
   }
 
   // Only booking permission changes. Never remove sessions, reservations or reports.
-  function setDisabled(username,disabled,rev,adminExpires){
+  function setDisabled(username,disabled,rev,adminExpires,{disabledReason='',disabledUntil=null,editing=false}={}){
     check(typeof disabled==='boolean','请选择有效的禁用状态')
+    check(typeof editing==='boolean'&&(!editing||disabled),'请选择有效的修改方式')
     return transaction(()=>{
-      check(adminExpires>Date.now()&&get('SELECT rev FROM state WHERE id=1')?.rev===rev,
+      const now=Date.now()
+      check(adminExpires>now&&get('SELECT rev FROM state WHERE id=1')?.rev===rev,
         '管理员登录或预约数据已更新，请刷新后重试')
       const account=byName(username)
       check(account,'找不到该注册用户，请刷新后重试')
-      if(disabled)run('INSERT INTO booking_blocks(owner,since) VALUES(?,?) ON CONFLICT(owner) DO NOTHING',
-        account.owner,Date.now())
-      else run('DELETE FROM booking_blocks WHERE owner=?',account.owner)
-      return {disabled}
+      const {owner}=account
+      if(!disabled){
+        run('DELETE FROM booking_blocks WHERE owner=?',owner)
+        return {disabled:false}
+      }
+      check(typeof disabledReason==='string'&&disabledReason.trim().length<=200&&!disabledReason.includes('\0'),
+        '禁用原因请填写 200 字以内的文字')
+      const reason=disabledReason.trim()
+      check(disabledUntil===null||(Number.isSafeInteger(disabledUntil)&&disabledUntil>now&&disabledUntil<=lastExpiry),
+        '解除时间须晚于当前时间，请重新选择')
+      const current=block(owner)
+      if(editing){
+        check(current,'该账号已解除禁用，请刷新用户列表')
+        run('UPDATE booking_blocks SET reason=?,expires=? WHERE owner=?',reason,disabledUntil,owner)
+      }else if(current){
+        check(current.reason===reason&&current.expires===disabledUntil,'该账号已被禁用，请刷新后修改禁用设置')
+      }else{
+        run(`INSERT INTO booking_blocks(owner,since,reason,expires) VALUES(?,?,?,?)
+          ON CONFLICT(owner) DO UPDATE SET since=excluded.since,reason=excluded.reason,expires=excluded.expires`,
+          owner,now,reason,disabledUntil)
+      }
+      return access(owner)
     })
   }
 
@@ -198,5 +235,5 @@ export function createAccounts(db){
       return issue(row.owner,token)
     })
   }
-  return {session,byName,byOwner,logout,authenticate,list,resetUser,isDisabled,setDisabled}
+  return {session,byName,byOwner,logout,authenticate,list,resetUser,isDisabled,access,setDisabled}
 }

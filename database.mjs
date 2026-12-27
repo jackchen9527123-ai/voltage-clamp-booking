@@ -1,4 +1,4 @@
-import {createAccounts} from './accounts.mjs'
+import {createAccounts,hasBlockExpiry} from './accounts.mjs'
 import {createMail} from './mail.mjs'
 import {DatabaseSync} from 'node:sqlite'
 import {closeSync,existsSync,fchmodSync,fsyncSync,linkSync,openSync,readFileSync,statfsSync,unlinkSync} from 'node:fs'
@@ -151,6 +151,7 @@ export function connect(file){
       if(!hasTable(db,'accounts'))snapshotBefore(db,file,'accounts')
       else if(!hasTable(db,'account_resets'))snapshotBefore(db,file,'management')
       else if(!hasTable(db,'booking_blocks'))snapshotBefore(db,file,'permissions')
+      else if(!hasBlockExpiry(db))snapshotBefore(db,file,'expiry')
     }else{
       if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table'").get())throw new Error('Missing booking state table')
       db.exec(readFileSync(new URL('./drizzle/0000.sql', import.meta.url),'utf8'))

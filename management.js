@@ -1,12 +1,43 @@
 // Keep the directory scoped to the open admin dialog. Closing it or changing
 // roles discards the controls and their event handlers along with the list.
+let directoryTimer
+function stopDirectoryTimer(){if(!dlg.open)clearTimeout(directoryTimer)}
+
+// Only refresh the active list or detail. A form opened in the meantime must
+// retain what the administrator has typed, even when a restriction expires.
+function watchDirectoryExpiry(users,update){
+ clearTimeout(directoryTimer)
+ const panel=$('.directory')
+ const active=()=>panel.isConnected&&dlg.open&&state?.admin
+ const until=users.reduce((t,u)=>Math.min(t,u.disabledUntil??Infinity),Infinity)
+ if(!Number.isFinite(until))return
+ dlg.addEventListener('close',stopDirectoryTimer)
+ const check=async()=>{
+  if(!active())return
+  const delay=until-serverNow()
+  if(delay>0){
+   directoryTimer=setTimeout(check,Math.min(delay+300,2147483647))
+   return
+  }
+  try{
+   const result=await requestAction({action:'adminUsers'})
+   if(!active())return
+   await refresh(false)
+   if(active())update(result.users)
+  }catch{
+   if(active())directoryTimer=setTimeout(check,30000)
+  }
+ }
+ directoryTimer=setTimeout(check,Math.min(2147483647,Math.max(1000,until-serverNow()+300)))
+}
+
 async function manageUsers(term=''){
  if(!state?.admin)return
  modal('用户管理','<div class="directory" role="status">正在加载用户…</div>')
  const panel=$('.directory')
  const active=()=>panel.isConnected&&dlg.open&&state?.admin
  try{
-  const {users}=await requestAction({action:'adminUsers'})
+  let {users}=await requestAction({action:'adminUsers'})
   if(!active())return
   await refresh(false)
   if(!active())return
@@ -32,7 +63,12 @@ async function manageUsers(term=''){
    })
   }
   input.oninput=render
-  render()
+  const display=list=>{
+   users=list
+   render()
+   watchDirectoryExpiry(users,display)
+  }
+  display(users)
  }catch(e){
   if(!active())return
   panel.innerHTML='用户列表加载失败。'+btn('manageUsers()','重试','link')
@@ -68,7 +104,8 @@ function managedBookings(user,term){
   '<button type="button" class="link" id="resetUser">重置密码</button>'+
   '<button type="button" id="toggleUser" class="'+(user.disabled?'link':'danger')+'">'+
   (user.disabled?'解除禁用':'禁用用户')+'</button></div>'+
-  (user.disabled?'<p class="hint">已暂停该用户的新预约。已有预约保留，用户仍可查看记录和提交反馈。</p>':'')+
+  (user.disabled?'<div class="managed-block">'+blockDetails(user)+
+   '<button type="button" class="link" id="editBlock">'+icon('edit')+'修改禁用设置</button></div>':'')+
   '<div class="managed-head"><b>预约记录 · '+bookings.length+'</b></div>'
  const rows=bookings.map(b=>'<button type="button" class="directory-row">'+
   '<span><b>'+esc(b.day)+'　'+times(b)+'</b><small>'+esc(b.person)+' · #'+b.id+'</small></span>'+
@@ -78,6 +115,12 @@ function managedBookings(user,term){
  managementBack('用户管理',()=>manageUsers(term))
  $('#resetUser').onclick=()=>confirmUserReset(user,term)
  $('#toggleUser').onclick=()=>confirmBookingAccess(user,term)
+ if(user.disabled)$('#editBlock').onclick=()=>confirmBookingAccess(user,term,true)
+ watchDirectoryExpiry([user],users=>{
+  const current=users.find(u=>u.username===user.username)
+  if(current)managedBookings(current,term)
+  else manageUsers(term)
+ })
  dlg.querySelectorAll('.directory-row').forEach((button,i)=>{
   button.onclick=()=>{
    const booking=find(bookings[i].id)
@@ -88,20 +131,59 @@ function managedBookings(user,term){
  })
 }
 
-function confirmBookingAccess(user,term){
+function confirmBookingAccess(user,term,editing=false){
  if(!state?.admin)return
- const disabled=!user.disabled
+ const disabled=editing||!user.disabled
+ const choices=[['1','1 天'],['7','7 天'],['30','30 天'],['custom','自定义解除时间'],['manual','由管理员手动解除']]
+ const selected=editing?(user.disabledUntil?'custom':'manual'):'7'
+ const deadline=(mode,value)=>{
+  if(mode==='manual')return null
+  if(mode==='custom')return Date.parse(value+'+08:00')
+  return Math.ceil(serverNow()/60000)*60000+Number(mode)*86400000
+ }
  const text=disabled?
-  '<p class="warning">禁用后，该用户不能提交新申请。管理员也不能为其代约、改期或批准待审批申请。</p>'+
-  '<p>所有记录和已批准的预约均保留。用户仍可登录、查看记录和补交反馈。解除禁用后，可继续审批未过期的申请。</p>':
-  '<p>解除禁用后，该用户可按原预约规则提交申请。仍在等待审批的申请需要管理员单独审批。</p>'
- modal(disabled?'禁用用户':'解除禁用',managedProfile(user)+text,async()=>{
+  '<div class="block-form"><label>禁用期限<select name="duration">'+options(choices,selected)+'</select></label>'+
+  field('解除时间（北京时间）','disabledUntil',beijingInput(user.disabledUntil||deadline(7)),'datetime-local',
+   'required step="60" min="'+beijingInput(serverNow()+60000)+'" max="9999-12-31T23:59"')+
+  '<p class="hint" id="blockPreview" role="status"></p>'+
+  '<label class="feedback-note">禁用原因（选填，用户本人可见）'+
+  '<textarea rows="2" name="disabledReason" maxlength="200" placeholder="请填写禁用原因，最多 200 字">'+esc(user.disabledReason)+'</textarea></label>'+
+  '<p class="warning">禁用期间不能新申请、代约、改期或批准申请。已批准的预约仍有效，原记录和反馈保留。</p></div>':
+  blockDetails(user)+'<p>解除禁用后，该用户可按原预约规则提交申请。仍在等待审批的申请需要管理员单独审批。</p>'
+ const title=editing?'修改禁用设置':disabled?'禁用用户':'解除禁用'
+ modal(title,managedProfile(user)+text,async data=>{
   if(!state?.admin||saving)return
-  const ok=await post({action:'adminSetDisabled',username:user.username,disabled},
-   disabled?'已禁用该用户的预约权限':'已解除禁用',result=>{user.disabled=result.disabled})
+  const payload={action:'adminSetDisabled',username:user.username,disabled}
+  if(disabled){
+   const until=deadline(data.duration,data.disabledUntil)
+   if(until!==null&&!(Number.isFinite(until)&&until>serverNow())){
+    $('#error').textContent='请选择未来的解除时间'
+    return
+   }
+   payload.disabledReason=data.disabledReason.trim()
+   payload.disabledUntil=until
+   if(editing)payload.editing=true
+  }
+  const message=editing?'禁用设置已更新':disabled?'已禁用该用户的预约权限':'已解除禁用'
+  const ok=await post(payload,message,result=>{
+   user={...user,disabledReason:'',disabledUntil:null,...result}
+  })
   if(ok&&state?.admin&&!dlg.open)managedBookings(user,term)
- },disabled?'确认禁用':'确认解除')
- if(disabled)dlg.querySelector('footer .primary').className='danger'
+ },editing?'保存修改':disabled?'确认禁用':'确认解除')
+ if(disabled){
+  const {duration,disabledUntil}=dlg.querySelector('form').elements
+  const preview=$('#blockPreview')
+  const change=()=>{
+   const mode=duration.value
+   disabledUntil.disabled=disabledUntil.parentElement.hidden=mode!=='custom'
+   const until=deadline(mode,disabledUntil.value)
+   preview.textContent=mode==='manual'?'手动解除前，预约权限将一直停用。':
+    Number.isFinite(until)?'预计解除时间　'+beijingLabel(until):'请选择解除时间'
+  }
+  duration.onchange=disabledUntil.oninput=disabledUntil.onchange=change
+  change()
+  if(!editing)dlg.querySelector('footer .primary').className='danger'
+ }
  const back=()=>managedBookings(user,term)
  managementBack('用户详情',back)
  dlg.querySelector('footer .secondary').onclick=back

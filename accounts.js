@@ -3,6 +3,7 @@
 const accountUpdates=typeof BroadcastChannel==='function'?new BroadcastChannel('clamp-sessions'):null
 function clearPrivateView(){
  ++requestId
+ clearTimeout(permissionTimer)
  if(dlg.open)dlg.close()
  dlg.replaceChildren()
  state=undefined
@@ -39,6 +40,7 @@ function memberAccount(){
  if(!state.user)return userAccess()
  modal('我的账号',
   '<div class="member-profile">'+icon('user')+'<div><b>'+esc(state.user.username)+'</b><small>'+esc(state.user.phone)+'</small></div></div>'+
+  '<div id="memberPermission">'+permissionNotice()+'</div>'+
   btn('dlg.close();go(1)',icon('list')+'我的申请'+icon('right'),'menu')+
   btn("mailPanel('applicant')",icon('mail')+'审批结果通知'+icon('right'),'menu')+
   btn('userPassword()',icon('edit')+'修改密码'+icon('right'),'menu')+

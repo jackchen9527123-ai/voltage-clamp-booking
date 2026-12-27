@@ -81,7 +81,28 @@ try{
   assert.equal(backup.prepare("SELECT name FROM sqlite_schema WHERE name='booking_blocks'").get(),undefined)
  }finally{backup.close()}
  assert.ok((await directory(admin)).every(u=>u.disabled===false))
- assert.deepEqual(await admin(toggle(true)),{disabled:true})
+ const manual={disabled:true,disabledReason:'',disabledUntil:null}
+ assert.deepEqual(await admin(toggle(true)),manual)
+
+ // Reproduce the original two-column table and a real restriction. Its user
+ // must remain blocked indefinitely when upgrading, without affecting anyone else.
+ const aliceOwner=ownerFor(env,username)
+ env.DB.prepare('DROP TABLE booking_blocks').bind().run()
+ env.DB.prepare(`CREATE TABLE booking_blocks (
+   owner TEXT PRIMARY KEY NOT NULL REFERENCES accounts(owner) ON DELETE CASCADE,
+   since INTEGER NOT NULL
+ )`).bind().run()
+ env.DB.prepare('INSERT INTO booking_blocks VALUES (?,?)').bind(aliceOwner,now).run()
+ env.DB.close()
+ env=connect(file)
+ const old=new DatabaseSync(file+'.pre-expiry.bak',{readOnly:true})
+ try{
+  assert.equal(old.prepare('PRAGMA integrity_check').get().integrity_check,'ok')
+  assert.deepEqual({...old.prepare('SELECT * FROM booking_blocks').get()},{owner:aliceOwner,since:now})
+  assert.deepEqual(JSON.parse(old.prepare('SELECT data FROM state').get().data).bookings,before)
+ }finally{old.close()}
+ assert.deepEqual((await alice()).user,{username,phone,...manual})
+ assert.deepEqual((await directory(admin)).find(u=>u.username===username),{username,phone,...manual,bookingCount:5})
  for(const api of [guest,alice,bob,stale])await api({...toggle(false),admin:true},false)
  const users=await directory(admin)
  assert.equal(users.find(u=>u.username===username).disabled,true)
@@ -113,7 +134,8 @@ try{
  await alice({action:'userPassword',password:originalLogin.password,newpass:password})
  await alice(booking(900),false)
  const {temporaryPassword}=await admin({action:'adminResetUser',username,password:'admin'})
- await alice({...originalLogin,password:temporaryPassword,newpass:crypto.randomUUID()})
+ const newpass=crypto.randomUUID()
+ await alice({...originalLogin,password:temporaryPassword,newpass})
  assert.equal((await alice()).user.disabled,true)
  await alice(booking(900),false)
  assert.deepEqual(history(),before)
@@ -165,8 +187,84 @@ try{
   concurrent.DB.close()
  }
  await admin(toggle(false))
- assert.equal((await alice(booking(900))).review,'pending')
- console.log('Account booking restrictions, admin checks, persistence, history and reactivation passed')
+ const awaiting=await alice(booking(900))
+ assert.equal(awaiting.review,'pending')
+
+ // Rejected settings and edits cannot create a block. Simulate all times on
+ // the server, independently of the browser's clock or an active login.
+ const timed={...toggle(true),disabledUntil:now+60000,disabledReason:'请补做培训'}
+ const edit={...timed,editing:true,disabledReason:'等待培训确认',disabledUntil:now+120000}
+ const prior=history(),priorQueue=queued(),priorSheet=await alice(download)
+ const bookingCount=prior.filter(b=>b.ownerHash===aliceOwner).length
+ for(const disabledUntil of [now,now-1,now+0.5,Number.MAX_VALUE,true,String(now+60000),[],{}]){
+  await admin({...timed,disabledUntil},false)
+ }
+ for(const disabledReason of ['长'.repeat(201),'原因\0截断',null,0,true,[],{}])await admin({...timed,disabledReason},false)
+ await admin({...timed,editing:'false'},false)
+ await admin(edit,false)
+ const enabled={username,phone,disabled:false}
+ const profile=async()=>(await directory(admin)).find(u=>u.username===username)
+ assert.deepEqual((await alice()).user,enabled)
+ assert.deepEqual(await admin({...timed,disabledReason:'  '+timed.disabledReason+'  '}),
+  {disabled:true,disabledReason:timed.disabledReason,disabledUntil:timed.disabledUntil})
+ // Repeated requests must not silently overwrite a different, active restriction.
+ assert.equal((await admin(timed)).disabledUntil,timed.disabledUntil)
+ await admin(toggle(true),false)
+ assert.equal((await profile()).disabledReason,timed.disabledReason)
+ assert.deepEqual(await admin(toggle(false)),{disabled:false})
+ await admin(edit,false)
+ assert.deepEqual((await alice()).user,enabled)
+ await admin({...timed,disabledReason:'长'.repeat(200),disabledUntil:null})
+ assert.equal((await profile()).disabledUntil,null)
+ const details={disabled:true,disabledReason:edit.disabledReason,disabledUntil:edit.disabledUntil}
+ assert.deepEqual(await admin(edit),details)
+ for(const api of [guest,bob,alice,stale])await api(edit,false)
+ await admin({...edit,disabledUntil:now},false)
+ await admin({...edit,disabledReason:'长'.repeat(201)},false)
+ assert.deepEqual(await profile(),{username,phone,bookingCount,...details})
+ assert.deepEqual((await alice()).user,{username,phone,...details})
+ for(const api of [guest,bob]){
+  const view=JSON.stringify(await api())
+  assert.ok(!view.includes(edit.disabledReason)&&!view.includes(String(edit.disabledUntil)))
+  assert.ok(!view.includes('bookingDisabled'))
+ }
+ assert.deepEqual(await alice(download),priorSheet)
+ assert.deepEqual(history(),prior)
+ assert.equal(queued(),priorQueue)
+
+ // A saved deadline remains in force through a restart and a new login.
+ env.DB.close()
+ env=connect(file)
+ const fresh=client()
+ await fresh({...originalLogin,password:newpass})
+ assert.deepEqual((await fresh()).user,{username,phone,...details})
+ now=edit.disabledUntil-1
+ assert.equal((await profile()).disabled,true)
+ assert.equal((await admin()).bookings.find(b=>b.id===awaiting.id).bookingDisabled,true)
+ await fresh({...booking(990),disabledUntil:now,disabled:false},false)
+ await admin(approve(awaiting.id),false)
+ await admin({...booking(990),id:later.id},false)
+ await admin({...booking(990),username},false)
+ assert.deepEqual(history(),prior)
+ assert.equal(queued(),priorQueue)
+
+ // At the exact deadline, no timer, manual unlock, or login is necessary.
+ now=edit.disabledUntil
+ assert.deepEqual((await fresh()).user,enabled)
+ assert.deepEqual(await profile(),{...enabled,bookingCount})
+ assert.ok((await admin()).bookings.every(b=>!b.bookingDisabled))
+ assert.deepEqual(history(),prior)
+ assert.equal(queued(),priorQueue)
+ await admin({...edit,disabledUntil:now+60000},false)
+ await admin(approve(awaiting.id))
+ assert.equal((await alice(booking(990))).review,'pending')
+ assert.equal((await admin({...booking(1020),username})).review,'approved')
+ await admin({...timed,disabledUntil:now+60000})
+ await alice(booking(1050),false)
+ now+=60000
+ // No preceding GET should be needed to clear an expired restriction.
+ assert.equal((await fresh(booking(1050))).review,'pending')
+ console.log('Booking restrictions, migration, privacy, persistence, manual unlock and automatic expiry passed')
 }finally{
  Date.now=clock
  env?.DB.close()
