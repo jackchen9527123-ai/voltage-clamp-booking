@@ -7,7 +7,7 @@
   },
   "scripts": {
     "build": "node build.mjs",
-    "test": "node test.mjs && node test-server.mjs && node test-mail.mjs && node test-sender.mjs && node test-recovery.mjs && node test-export.mjs && node test-export-api.mjs && node test-quota.mjs && node test-public-contact.mjs && node test-feedback.mjs && node test-feedback-gate.mjs",
+    "test": "node test.mjs && node test-server.mjs && node test-mail.mjs && node test-sender.mjs && node test-recovery.mjs && node test-export.mjs && node test-export-api.mjs && node test-quota.mjs && node test-public-contact.mjs && node test-feedback.mjs && node test-feedback-gate.mjs && node test-guide.mjs",
     "start": "node server.mjs"
   },
   "dependencies": {

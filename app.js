@@ -158,7 +158,7 @@ function draw(){
  const titles=['仪器预约','我的申请','预约记录','申请审批']
  const count=state.bookings.filter(pending).length
  const due=dueFeedback()
- $('nav').innerHTML=titles.slice(0,state.admin?4:3).map((t,i)=>btn('go('+i+')',
+ $('#booking-tabs').innerHTML=titles.slice(0,state.admin?4:3).map((t,i)=>btn('go('+i+')',
   icon(['calendar','list','history','review'][i])+t+(i===3&&count?'<em>'+count+'</em>':i===1&&due.length?'<em aria-label="'+due.length+' 条待反馈">'+due.length+'</em>':''),i===tab?'on':'',i===tab?'aria-current="page"':'')).join('')
  $('#help').innerHTML=icon('help')
  $('#admin').innerHTML=icon('user')+(state.admin?'管理员':'管理员登录')

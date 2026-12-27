@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#f5f5f7">
+  <title>双电极电压钳日常操作图解 · 电压钳预约系统</title>
+  <link rel="stylesheet" href="/guide/guide.css">
+</head>
+<body id="top">
+  <header>
+    <div class="wrap bar">
+      <a href="/" class="back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>返回预约<span>系统</span></a>
+      <a href="/guide/TEVC-900A-1550B-Daily.pdf" download class="download primary">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>下载 PDF
+      </a>
+      <a href="/guide/TEVC-900A-1550B-Daily.docx" download class="download">下载 Word</a>
+    </div>
+  </header>
+  <main class="wrap">
+    <h1>双电极电压钳日常操作图解</h1>
+    <p class="subtitle">Axoclamp 900A + Digidata 1550B <span>卵母细胞 TEVC</span></p>
+    <div class="layout">
+      <nav aria-label="操作步骤目录">
+        <a href="#start"><b>01</b>开机与装电极</a>
+        <a href="#cell"><b>02</b>调零与入胞</a>
+        <a href="#record"><b>03</b>钳制与记录</a>
+        <a href="#finish"><b>04</b>结束与退电极</a>
+      </nav>
+      <article>
+        <section id="start">
+          <h2><b>01</b>开机与安装电极</h2>
+          <h3>开机预热 1 小时</h3>
+          <p>启动电脑，打开 Axoclamp 900A 放大器和 Digidata 1550B 采集器，两台可同时预热。记下通电时间，观察 1550B 的 <strong>POWER 绿灯</strong>。预热期间可打开软件。</p>
+          <p class="warning">每次通电后，软件首次初始化 1550B 时，模拟输出可能出现短暂负脉冲。按本机规程隔离易受影响的设备，初始化完成前不要让电极接触细胞。</p>
+          <h3>依次打开 Commander 和 Clampex</h3>
+          <div class="panel">
+            <a href="/guide/commander.webp" aria-label="放大查看 Commander 原厂面板"><img src="/guide/commander.webp" width="371" height="567" alt="Commander 面板，上方分为 Headstage 1 和 Headstage 2 两栏"></a>
+            <div>
+              <p>先启动 <strong>Axoclamp 900A Commander</strong>。确认已识别本机。如果标题栏仍显示 Demo，暂停操作。</p>
+              <p>Headstage 1 对应 CH1，负责测量膜电位。Headstage 2 对应 CH2，负责在钳制时注入电流。两栏都有 I=0 和 Rt，右栏另有 TEVC。</p>
+              <p>再打开 <strong>Clampex</strong>。软件识别采集器后，1550B 的 <strong>READY 黄灯</strong>应常亮。预热满 1 小时后，确认两路为零注流状态，测试脉冲和外部刺激均已停止。</p>
+              <small>点击原厂面板图可放大。图中数值仅作示例。</small>
+            </div>
+          </div>
+          <h3>安装两支玻璃微电极</h3>
+          <p>按实验室规程释放手上的静电。将微操纵器退到安全位置，取两支已填充内液的玻璃电极，确认尖端完整、内液连续且无气泡。</p>
+          <a class="figure" href="/guide/mount.webp"><img src="/guide/mount.webp" width="2427" height="490" alt="电极夹持器剖面图，Ag/AgCl 丝浸入内液，内液连续至尖端"></a>
+          <p>握住玻璃管粗端，将管尾沿夹持器轴线装入，使 <strong>Ag/AgCl 丝浸入内液</strong>。按夹具结构固定，避免挤压或碰断尖端。分别装好 CH1、CH2 电极，再移至记录槽上方。</p>
+          <details><summary>查看第 1 页原图</summary><a href="/guide/page-1.webp"><img loading="lazy" src="/guide/page-1.webp" width="1485" height="2100" alt="开机与装电极，第 1 页原图"></a></details>
+        </section>
+
+        <section id="cell">
+          <h2><b>02</b>浴液中调零与双电极入胞</h2>
+          <p>先调零，再测阻，最后入胞。绿色代表 CH1 电压电极，蓝色代表 CH2 电流电极。</p>
+          <a class="figure" href="/guide/entry.webp"><img loading="lazy" src="/guide/entry.webp" width="2427" height="623" alt="两支电极浸入浴液，先让 CH1 入胞，待电位稳定后再让 CH2 入胞"></a>
+          <h3>在浴液中分别调零</h3>
+          <p>确认参比电极浸在浴液中、液面稳定。在显微镜下，将两支电极尖端移入浴液并靠近卵母细胞。尖端应与细胞、槽底和另一支电极保持间距。</p>
+          <p>在两路均无注流的条件下，依次打开 Commander 的 <strong>I-Clamp 1</strong> 和 <strong>I-Clamp 2</strong>，分别调节 <strong>Pipette Offset</strong>。观察上方两个 Headstage 的 V，两路读数应稳定在 <strong>0 mV 附近</strong>。</p>
+          <p class="note">以两路 V 读数为准，Pipette Offset 的数值可以不为零。不要误调 Output Offset。若电压持续漂移，先查液面、气泡、尖端和银丝接触。</p>
+          <h3>用 Rt 测量两支电极的电阻</h3>
+          <p>分别勾选两栏的 Rt，记下稳定阻值。<strong>读完取消两路 Rt</strong>，确认恢复电压显示。</p>
+          <table>
+            <thead><tr><th>电极</th><th>卵母细胞参考值</th></tr></thead>
+            <tbody><tr><td>CH1 电压电极</td><td>约 1–2 MΩ</td></tr><tr><td>CH2 电流电极</td><td>不高于 1 MΩ</td></tr></tbody>
+          </table>
+          <h3>依次让 CH1 和 CH2 进入同一细胞</h3>
+          <p>先将 CH1 刺入卵母细胞。待静息膜电位稳定，再让 CH2 进入同一细胞。比较两路电压。若差异明显或持续漂移，暂停操作，暂不切换到 TEVC。</p>
+          <a class="figure" href="/guide/voltages.webp"><img loading="lazy" src="/guide/voltages.webp" width="2427" height="567" alt="入胞时的电压变化示意，CH1 先出现静息膜电位，CH2 入胞后读数接近 CH1"></a>
+          <p><strong>入胞后不要再次调零。</strong>静息膜电位按实际读数记录。</p>
+          <details><summary>查看第 2 页原图</summary><a href="/guide/page-2.webp"><img loading="lazy" src="/guide/page-2.webp" width="1485" height="2100" alt="调零与入胞，第 2 页原图"></a></details>
+        </section>
+
+        <section id="record">
+          <h2><b>03</b>钳制设置与电流记录</h2>
+          <h3>在电流钳下检查 CH1 的电容补偿</h3>
+          <p>按本机规程进入 IC 模式，按实验方案开启 <strong>Tuning</strong>。讲义示例为 1 nA、10 Hz。在 I-Clamp 1 中勾选 Pipette Capacitance Neutralization，小幅调整 CH1 电容补偿。</p>
+          <p>观察 CH1 电压的上升沿，目标是快速、平稳地到达平台。出现过冲或振铃时退回稳定设置。<strong>关闭 Tuning</strong>，确认试脉冲消失，两路电位仍然稳定。</p>
+          <h3>进入 TEVC 并检查保持电位</h3>
+          <p>按本次实验方案确认保持电位、正负号和控制来源。若由 Clampex 控制，在 <strong>Outputs → Analog OUT Holding Levels</strong> 核对目标值。放大器和软件的保持电位会相加，避免重复施加。</p>
+          <p>在 Commander 上方 <strong>Headstage 2</strong> 模式行选择 <strong>TEVC</strong>，按本机规程过渡到目标电位。切换后再核对保持值，记录 CH1 的实测膜电位 Vm 和 CH2 的稳定钳制电流 Im 及单位。</p>
+          <h3>用测试脉冲判断钳制是否稳定</h3>
+          <p>按本次实验条件开启 Commander 的 <strong>Seal Test</strong>，讲义示例幅度为 10 mV。观察 CH1 能否跟随指令。若需微调 TEVC 的 Gain，每次只小幅调整并观察响应。下图为波形示意。</p>
+          <a class="figure" href="/guide/response.webp"><img loading="lazy" src="/guide/response.webp" width="2427" height="688" alt="钳制响应示意，左侧跟随良好，中间响应迟缓，右侧持续振荡"></a>
+          <p>响应稳定时关闭 <strong>Seal Test</strong>，确认试脉冲消失后方可记录。</p>
+          <p class="warning">若持续振荡、Im 超量程或 Vm 无法跟随，立即停止刺激和采集，按本机规程解钳并排查。</p>
+          <h3>在 Clampex 开始正式记录</h3>
+          <p>用 <strong>File → Set Data File Names</strong> 确认目录和文件名前缀。核对样品编号及本次实验条件。</p>
+          <p><strong>Acquire → Record</strong> 用于正式采集并写入文件。确认扫描推进，Vm 和 Im 两条曲线均在更新。</p>
+          <p><strong>Acquire → View Only</strong> 仅查看，不自动保存数据。此操作仍可能触发刺激。</p>
+          <details><summary>查看第 3 页原图</summary><a href="/guide/page-3.webp"><img loading="lazy" src="/guide/page-3.webp" width="1485" height="2100" alt="钳制与记录，第 3 页原图"></a></details>
+        </section>
+
+        <section id="finish">
+          <h2><b>04</b>记录结束与安全退电极</h2>
+          <p>如果还要记录同一细胞，两轮之间按实验方案维持所需状态。确认该细胞的全部记录已结束、准备退电极时，再按下面的步骤操作。</p>
+          <a class="figure" href="/guide/end.webp"><img loading="lazy" src="/guide/end.webp" width="2427" height="579" alt="停止采集，解除钳制，确认 CH1 和 CH2 零注流，沿原路径依次退出电极"></a>
+          <h3>停止采集并确认两路零注流</h3>
+          <p>等本轮记录完成，或按需点击 Clampex 的 <strong>Stop</strong>。确认没有继续扫描或重复触发。停止外部刺激，确认 Commander 中的 Tuning、Seal Test 均已关闭。</p>
+          <p>回到 Commander，按本机规程退出 TEVC 并撤除保持指令。查看上方两个 Headstage 的模式，分别确认 <strong>CH1 和 CH2 均处于 I=0 零注流状态</strong>，无持续输出。</p>
+          <p class="warning">Clampex 的 Stop 只表示停止采集。单独选 IC 仍可注入电流，Holding 设成 0 mV 也可能仍在钳制。未确认解钳和零注流前，不要拔出电极。</p>
+          <h3>沿入胞路径依次退出两支电极</h3>
+          <p>在显微镜下，用微操纵器依次将两支尖端沿原入胞路径缓慢退回浴液。避免横向拖动。观察两路 V 是否回到入胞前的浴液零点附近，记下明显漂移或异常。</p>
+          <p>将两支尖端退到远离细胞和槽壁的位置。若继续记录下一个细胞，重新检查调零和阻值。若本次实验已结束，将微操纵器移到安全位置，再拆下玻璃电极。</p>
+          <h3>核实原始记录再关闭软件</h3>
+          <p>打开 <strong>File → Last Recording</strong>，确认最后一份 .abf 文件能正常读回。检查样品编号、文件名、Vm 和 Im 两路曲线、记录时长及扫描次数。备份原始数据及实验备注。</p>
+          <p>若误用 View Only，下一轮开始前先尝试用 <strong>Write Last</strong> 保存刚才的数据，并重新打开核实。避免误点 Re-Record 覆盖上一条记录。</p>
+          <h3>清洁仪器并完成交接</h3>
+          <p>废玻璃电极放入指定锐器容器。按实验室规程停止灌流、清洗记录槽、清理废液。确认数据已保存且设备无输出后，退出 Clampex 和 Commander，按值班安排关机或交接。</p>
+          <p>在预约系统「我的申请」提交仪器状态和情况说明，照片选填。异常时注明发生环节并联系管理员。</p>
+          <details><summary>查看第 4 页原图</summary><a href="/guide/page-4.webp"><img loading="lazy" src="/guide/page-4.webp" width="1485" height="2100" alt="记录结束与安全退电极，第 4 页原图"></a></details>
+        </section>
+        <footer>
+          <p>供受训人员使用，参数按当次实验方案设置。参考刘振伟《Axoclamp 900A——TEVC 模式的使用》及 Molecular Devices 原厂资料，详见下载版。</p>
+          <a href="#top">返回顶部 ↑</a>
+        </footer>
+      </article>
+    </div>
+  </main>
+</body>
+</html>

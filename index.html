@@ -17,7 +17,12 @@
           <path d="M5.5 21h7l4-12 6 22 4-15 2.5 5h5.5" stroke="white" stroke-width="2.8"/>
         </svg>电压钳预约系统
       </button>
-      <nav aria-label="主导航"></nav>
+      <nav aria-label="主导航">
+        <div id="booking-tabs"></div>
+        <a href="/guide" class="manual-link">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6C9 4 5 4 2 5v15c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1Zm0 0v15"/></svg>操作图解
+        </a>
+      </nav>
       <div class="account">
         <button id="help" aria-label="预约帮助" title="预约帮助" onclick="help()"></button>
         <button id="admin" onclick="account()">管理员登录</button>

@@ -3,6 +3,7 @@ import {mkdirSync} from 'node:fs'
 import {dirname, resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {connect} from './database.mjs'
+import {serveGuide} from './guide.mjs'
 import {createSender} from './sender.mjs'
 
 process.chdir(dirname(fileURLToPath(import.meta.url)))
@@ -23,6 +24,7 @@ const server=createServer(async(req,res)=>{
   }
   try{
     const url=new URL(req.url,'http://localhost')
+    if(serveGuide(req,res,url.pathname))return
     const feedback=url.pathname==='/api/feedback'
     if(!feedback&&!['/','/api'].includes(url.pathname))return fail(404,'地址不存在')
     if(feedback?req.method!=='POST':req.method!=='GET'&&!(url.pathname==='/api'&&req.method==='POST'))return fail(405,'请求方式错误')

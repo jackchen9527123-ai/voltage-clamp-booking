@@ -19,7 +19,10 @@ header .wrap{height:72px;justify-content:space-between;gap:18px}
 .brand{padding:0;gap:11px;font-size:20px;font-weight:650;letter-spacing:-.35px;white-space:nowrap}
 .brand svg{width:37px;height:37px;color:var(--blue)}
 nav{gap:7px}
-nav button{color:#575761;padding:9px 15px;font-weight:500;border-radius:12px;white-space:nowrap;position:relative}
+#booking-tabs{display:contents}
+.manual-link{display:inline-flex;align-items:center;justify-content:center;gap:7px;text-decoration:none}
+.manual-link:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+nav :is(button,.manual-link){color:#575761;padding:9px 15px;font-weight:500;border-radius:12px;white-space:nowrap;position:relative}
 nav .on{color:var(--action);background:var(--tint);font-weight:600}
 em{background:#ff3b30;border-radius:50px;color:white;font-size:12px;min-width:18px;line-height:18px;font-style:normal}
 .account{gap:13px}
@@ -170,16 +173,16 @@ body:has(dialog[open]){overflow:hidden}
 @media(hover:hover){
  .free:hover,.today-btn:hover,.arrow:hover,.dates button:not(.chosen):hover span,.month button:hover{background:#d7ebff}
  .primary:not(:disabled):hover,.picked:hover{background:#006ae0}
- .record:hover,.menu:hover,nav button:not(.on):hover{background:#f8f8fb}
+ .record:hover,.menu:hover,nav :is(button,.manual-link):not(.on):hover{background:#f8f8fb}
  .link:hover,#admin:hover,#help:hover{color:var(--blue)}
 }
 @media(max-width:1080px){
  .wrap{width:94%}.layout{grid-template-columns:276px minmax(0,1fr);gap:16px}.schedule{padding:0 20px}.mini{padding:14px}.summary{padding:19px}
- .slots{gap:8px}.slots button{font-size:14px}.account{gap:6px}nav{gap:1px}nav button{padding:9px}
+ .slots{gap:8px}.slots button{font-size:14px}.account{gap:6px}nav{gap:1px}nav :is(button,.manual-link){padding:9px}
 }
 @media(max-width:940px){
  .brand{font-size:17px;gap:7px}.brand svg{height:32px;width:32px}
- header .wrap{gap:5px}nav button{font-size:14px;padding:8px;gap:4px}nav svg{display:none}
+ header .wrap{gap:5px}nav :is(button,.manual-link){font-size:14px;padding:8px;gap:4px}nav svg{display:none}
  .slots button span{display:none}.legend{gap:10px}.selection>div{gap:5px}.selection b{font-size:15px}.selection .link{padding:4px}.legend b{font-size:15px}
 }
 @media(max-width:780px){
@@ -190,8 +193,8 @@ body:has(dialog[open]){overflow:hidden}
  #admin{padding:6px 3px;background:none;color:var(--action);font-size:13px;gap:4px}#admin svg{display:none}
  .account{gap:5px}#help svg{width:19px;height:19px}
  nav{position:fixed;left:0;bottom:0;right:0;z-index:9;padding:4px 5px env(safe-area-inset-bottom);background:#fff;border-top:1px solid var(--line);height:calc(62px + env(safe-area-inset-bottom))}
- nav button{flex:1;flex-direction:column;gap:2px;font-size:11px;color:var(--muted);height:100%;padding:4px}
- nav button svg{display:block!important;width:23px!important;height:23px!important}
+ nav :is(button,.manual-link){flex:1;min-width:0;flex-direction:column;gap:2px;font-size:11px;color:var(--muted);height:100%;padding:4px}
+ nav :is(button,.manual-link) svg{display:block!important;width:23px!important;height:23px!important}
  nav .on{background:none;color:var(--blue)}
  nav em{position:absolute;left:calc(50% + 7px);top:2px}
  main.wrap{padding-bottom:calc(145px + env(safe-area-inset-bottom))}
