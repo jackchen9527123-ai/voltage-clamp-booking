@@ -44,9 +44,10 @@ const invalid=c=>c==='000000'?'000001':'000000'
 try{
  await ok(admin(login))
  await ok(other(login))
- await admin({action:'book',day:'2099-09-05',device:1,start:540,end:600,person:'测试',note:'保留'})
+ await admin({action:'book',day:'2099-09-05',device:1,start:540,end:600,person:'测试',phone:'13800138000',note:'保留'})
  const bookings=rows()
  assert.equal(bookings.length,1)
+ assert.equal(bookings[0].phone,'13800138000')
  await reset(address)
  assert.equal(sent.length,0)
  await ok(admin(adminEmail(address)))
@@ -141,6 +142,7 @@ try{
  assert.equal((await admin()).mail.admin,next)
  assert.equal((await admin()).mail.paused,true)
  assert.deepEqual(rows(),bookings)
+ assert.ok(!JSON.stringify(sent).includes(bookings[0].phone))
  console.log('Verified two-mailbox change, protected sender configuration, recovery, binding preservation, atomic reset and session revocation')
 }finally{
  Date.now=clock

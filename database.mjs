@@ -48,11 +48,11 @@ function verifySnapshot(file,original){
   }finally{copy.close()}
 }
 
-// Publish the complete, verified database before creating any recovery tables.
+// Publish the complete, verified database before enabling the new booking form.
 // A hard link on the same filesystem never replaces a previous backup.
-function snapshotBeforeEmailRecovery(db,file){
+function snapshotBeforeBookingContact(db,file){
   if(file===':memory:'||!file)return
-  const target=file+'.pre-email-recovery.bak'
+  const target=file+'.pre-booking-contact.bak'
   const original=readRecords(db)
   if(existsSync(target))return verifySnapshot(target)
   if(!original.rows.length&&!original.bindings?.length)return
@@ -70,7 +70,7 @@ function snapshotBeforeEmailRecovery(db,file){
     }
     const directory=openSync(dirname(file),'r')
     try{fsyncSync(directory)}finally{closeSync(directory)}
-    console.log('PRE_EMAIL_RECOVERY_BACKUP_OK ADMIN_BOUND='+!!original.bindings?.some(b=>b.owner==='admin'))
+    console.log('PRE_BOOKING_CONTACT_BACKUP_OK ADMIN_BOUND='+!!original.bindings?.some(b=>b.owner==='admin'))
   }finally{
     closeSync(descriptor)
     unlinkSync(temporary)
@@ -83,7 +83,7 @@ export function connect(file){
   try{
     db.exec('PRAGMA busy_timeout = 5000')
     if(hasTable(db,'state')){
-      snapshotBeforeEmailRecovery(db,file)
+      snapshotBeforeBookingContact(db,file)
     }else{
       if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table'").get())throw new Error('Missing booking state table')
       db.exec(readFileSync(new URL('./drizzle/0000.sql', import.meta.url),'utf8'))

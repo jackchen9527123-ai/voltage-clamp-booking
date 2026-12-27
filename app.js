@@ -249,15 +249,27 @@ function book(b){
  }
  const slots=Array.from({length:29},(_,i)=>[480+i*30,time(480+i*30)])
  const label=b?'修改预约':state.admin?'新建预约':'申请预约'
+ const legacy=b&&!b.phone
  modal(label,
   '<div class="formdevice">'+icon('calendar')+esc(device().name)+'<small>北京时间</small></div>'+
   field('预约日期','day',day,'date','required min="'+today()+'" max="9999-12-31"')+
   '<div class="pair"><label>开始时间<select name="start" onchange="this.form.elements.end.value=+this.value+30">'+options(slots.slice(0,-1),start)+'</select></label><label>结束时间<select name="end">'+options(slots.slice(1),end)+'</select></label></div>'+
-  field('申请人姓名','person',b?.person,'text','required maxlength="24" placeholder="请输入真实姓名" autocomplete="name"')+
+  field('真实姓名','person',b?.person,'text','required maxlength="48" placeholder="请输入预约人真实姓名" autocomplete="name"')+
+  field(legacy?'手机号码（原预约可不填）':'手机号码','phone',b?.phone,'tel',
+   (legacy?'':'required ')+'maxlength="32" inputmode="tel" autocomplete="tel" placeholder="请输入预约人手机号码" aria-describedby="contactHint"')+
+  '<p class="hint contact-hint" id="contactHint">手机号仅在本浏览器和管理员端可见。</p>'+
   field('备注（选填）','note',b?.note,'text','maxlength="200" placeholder="填写实验用途或其他说明"')+
   '<p class="hint">'+(state.admin?'管理员提交后直接生效，同时段的待审批申请将自动驳回。':'管理员批准后生效。'+(state.mail?.ready?(state.mail.applicant?'审批结果将通知 '+esc(maskAddress(state.mail.applicant))+'。':'可在「我的申请」绑定邮箱，接收审批结果。'):'请在本浏览器的「我的申请」查看进度。'))+'</p>',
   x=>{
-   const data={...x,action:'book',device:device().id,start:+x.start,end:+x.end,id:b?.id}
+   const contact=bookingContact(x,b)
+   if(contact.invalid){
+    const input=dlg.querySelector('input[name="'+contact.invalid+'"]')
+    input.setCustomValidity(contact.message)
+    input.oninput=()=>input.setCustomValidity('')
+    input.reportValidity()
+    return
+   }
+   const data={...x,...contact,action:'book',device:device().id,start:+x.start,end:+x.end,id:b?.id}
    if(data.end<=data.start)return $('#error').textContent='结束时间必须晚于开始时间'
    if(past(data.day,data.start))return $('#error').textContent='请选择尚未开始的时段'
    if(state.admin&&conflicts(data.day,data.start,data.end).length&&!confirm('这个时段还有待审批申请，继续后会自动驳回。确定保存吗？'))return
@@ -303,7 +315,10 @@ function detail(id){
  }else if(pending(b))extra='<p class="hint">正在等待管理员审批，尚未占用此时段。</p>'
  else if(status(b)==='已过期')extra='<p class="hint">开始前未获批准，请重新申请。</p>'
  const pairs=[['申请编号','#'+b.id],['仪器',device().name],['申请人',b.person],['预约日期',b.day+' 周'+week[weekday(b.day)]],['使用时间',times(b)]]
- if(b.mine||state.admin)pairs.push(['备注',b.note||'无'])
+ if(b.mine||state.admin){
+  pairs.splice(3,0,['手机号码',b.phone||'未填写'])
+  pairs.push(['备注',b.note||'无'])
+ }
  if(b.reason)pairs.push(['驳回原因',b.reason])
  modal('申请详情','<dl><div><dt>状态</dt><dd>'+badge(b)+'</dd></div>'+pairs.map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl>'+extra+(actions?'<footer>'+actions+'</footer>':''))
 }
@@ -543,7 +558,7 @@ function mailRoute(){
  else if(/^unsubscribe=[0-9a-f-]{36}$/i.test(route))removeEmail(route.slice('unsubscribe='.length))
 }
 function help(){
- modal('预约帮助','<p>开放时段为北京时间 08:00 至 22:00。点击第一格和最后一格，即可选择连续时段。也可在申请表中调整时间。</p><p>个人申请获批后才会出现在日历上。管理员批准一份申请后，系统会驳回同时段的其他申请。开始前未获批准的申请会过期。</p><p>请使用提交申请时的浏览器查看「我的申请」。清除网站数据会丢失查询凭据。公共电脑上请勿填写敏感信息。</p><p>如需取消或修改，请联系管理员。管理员登录后可审批申请、设置仪器或修改密码。</p><p>申请人可在「我的申请」绑定邮箱，接收审批结果，也可随时解除绑定。</p><p>管理员可在「邮件通知」绑定邮箱。暂停新申请提醒后，仍可用此邮箱找回密码。更换管理员邮箱或发件配置时，需先通过原邮箱验证。</p><p>忘记管理员密码时，请在登录页选择「忘记密码？」并用已绑定的管理员邮箱接收验证码。未绑定或无法收件，请联系站点维护者。</p>')
+ modal('预约帮助','<p>开放时段为北京时间 08:00 至 22:00。点击第一格和最后一格，即可选择连续时段。也可在申请表中调整时间。</p><p>新预约请填写真实姓名和手机号码。公开日历仅显示姓名首字，不显示手机号。请使用个人设备提交申请。</p><p>个人申请获批后才会出现在日历上。管理员批准一份申请后，系统会驳回同时段的其他申请。开始前未获批准的申请会过期。</p><p>请使用提交申请时的浏览器查看「我的申请」。清除网站数据会丢失查询凭据。公共电脑上请勿填写敏感信息。</p><p>如需取消或修改，请联系管理员。管理员登录后可审批申请、设置仪器或修改密码。</p><p>申请人可在「我的申请」绑定邮箱，接收审批结果，也可随时解除绑定。</p><p>管理员可在「邮件通知」绑定邮箱。暂停新申请提醒后，仍可用此邮箱找回密码。更换管理员邮箱或发件配置时，需先通过原邮箱验证。</p><p>忘记管理员密码时，请在登录页选择「忘记密码？」并用已绑定的管理员邮箱接收验证码。未绑定或无法收件，请联系站点维护者。</p>')
 }
 dlg.addEventListener('cancel',e=>{if(saving)e.preventDefault()})
 dlg.addEventListener('close',()=>{if(!dlg.open)dlg.replaceChildren()})

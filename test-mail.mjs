@@ -52,7 +52,7 @@ const bind=(params,code)=>({...params,action:'mailBind',code})
 const unbind={scope:'applicant',action:'mailUnbind'}
 const mailAdmin=request('reviewer@example.invalid','admin')
 const mailA=request('alpha@example.invalid'),mailB=request('beta@example.invalid')
-const ask={action:'book',device:1,person:'私密姓名',note:'私密备注',day:'2099-08-01',start:600,end:660}
+const ask={action:'book',device:1,person:'私密姓名',phone:'13800138000',note:'私密备注',day:'2099-08-01',start:600,end:660}
 const latest=()=>messages.at(-1)
 const sentCode=()=>latest().text.match(/\d{6}/)[0]
 const unsubscribe=()=>({action:'mailUnsubscribe',token:latest().text.split('#unsubscribe=')[1]})
@@ -147,7 +147,7 @@ try{
  assert.match(decision.text,/已批准/)
  assert.match(decision.text,/\/#mine/)
  assert.ok(messages.some(m=>m.to===mailB.email&&m.text.includes('已驳回')))
- assert.ok(!JSON.stringify(messages).includes(ask.note)&&!JSON.stringify(messages).includes(ask.person))
+ for(const field of [ask.note,ask.person,ask.phone])assert.ok(!JSON.stringify(messages).includes(field))
  assert.equal(new Set(messages.map(m=>m.id)).size,4)
  assert.match(await admin({action:'reject',id:b.id}),/处理/)
  await env.mail.drain()

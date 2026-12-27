@@ -7,9 +7,9 @@ import assert from 'node:assert/strict'
 import {connect} from './database.mjs'
 const temp=mkdtempSync('./data-test-')
 const source=temp+'/bookings.sqlite'
-const previousSnapshot=source+'.pre-mailjet.bak'
-const emailJSBackup=source+'.pre-emailjs.bak'
-const suffix='.pre-email-recovery.bak'
+const previousSuffixes=['.pre-mailjet.bak','.pre-emailjs.bak','.pre-email-recovery.bak']
+const previousSnapshots=previousSuffixes.map(s=>source+s)
+const suffix='.pre-booking-contact.bak'
 const snapshot=source+suffix
 const email='admin@example.invalid'
 const adminToken=crypto.randomUUID()
@@ -40,7 +40,7 @@ function checkLegacyUpgrade({rev,data}){
   // Mail schema initialization must occur after the snapshot.
   assert.deepEqual(inspect(legacy+suffix),before)
   assert.deepEqual(inspect(legacy).bindings,[])
-  assert.ok(!existsSync(legacy+'.pre-emailjs.bak'))
+  for(const previous of previousSuffixes)assert.ok(!existsSync(legacy+previous))
 }
 function checkFailedUpgrade(){
   const invalid=temp+'/invalid.sqlite'
@@ -96,20 +96,20 @@ try{
  const p=crypto.randomUUID()
  assert.deepEqual(await api({action:'password',password:'admin',newpass:p}),{})
  const key=crypto.randomUUID()
- const booking={action:'book',day:'2099-04-20',start:540,end:600,person:'测试',note:'示例',device:1}
+ const booking={action:'book',day:'2099-04-20',start:540,end:600,person:'测试',phone:'13800138000',note:'示例',device:1}
  assert.deepEqual(await api(booking,key),{id:1,review:'pending'})
  assert.equal((await api()).bookings[0].review,'pending')
  // The previous releases made these snapshots before the next booking.
  const earlier=new DatabaseSync(source,{readOnly:true})
  try{
-   assert.ok(!existsSync(emailJSBackup))
-   earlier.prepare('VACUUM INTO ?').run(previousSnapshot)
-   earlier.prepare('VACUUM INTO ?').run(emailJSBackup)
+   for(const previous of previousSnapshots){
+     assert.ok(!existsSync(previous))
+     earlier.prepare('VACUUM INTO ?').run(previous)
+   }
  }
  finally{earlier.close()}
- const previousHash=fingerprint(previousSnapshot)
- const emailJSHash=fingerprint(emailJSBackup)
- assert.equal(JSON.parse(inspect(previousSnapshot).data).bookings.length,1)
+ const previousHashes=previousSnapshots.map(fingerprint)
+ assert.equal(JSON.parse(inspect(previousSnapshots[0]).data).bookings.length,1)
  assert.deepEqual(await api({...booking,start:600,end:660}),{id:2,review:'approved'})
  await stop()
  assert.ok(!existsSync(snapshot))
@@ -127,8 +127,7 @@ try{
  cookie=''
  await start()
  assert.equal(statSync(snapshot).mode&0o777,0o600)
- assert.equal(fingerprint(previousSnapshot),previousHash)
- assert.equal(fingerprint(emailJSBackup),emailJSHash)
+ assert.deepEqual(previousSnapshots.map(fingerprint),previousHashes)
  const backup=inspect(snapshot)
  const saved=JSON.parse(backup.data)
  assert.ok(saved.pass&&saved.salt)
@@ -143,10 +142,13 @@ try{
  assert.equal((await api(undefined,key)).mail.applicant,'applicant@example.invalid')
  assert.equal(state.bookings.length,1)
  assert.equal(state.bookings[0].id,2)
+ assert.ok(!('phone' in state.bookings[0]))
+ assert.ok(!JSON.stringify(state).includes(booking.phone))
  const pending=(await api(undefined,key)).bookings[0]
  assert.equal(pending.mine,true)
  assert.equal(pending.review,'pending')
  assert.equal(pending.note,booking.note)
+ assert.equal(pending.phone,booking.phone)
  assert.match(await api({action:'approve',id:1},key),/登录/)
  assert.match(await api({action:'login',password:'admin'}),/密码/)
  assert.deepEqual(await api({action:'login',password:p}),{})
@@ -158,14 +160,16 @@ try{
  // An existing unsubscribe link now pauses alerts without deleting recovery access.
  assert.deepEqual(await api({action:'mailUnsubscribe',token:adminToken}),{})
  await stop()
- assert.match(log,/PRE_EMAIL_RECOVERY_BACKUP_OK ADMIN_BOUND=true/)
- for(const value of [email,adminToken,phrase,resetHash,key])assert.ok(!log.includes(value))
+ assert.match(log,/PRE_BOOKING_CONTACT_BACKUP_OK ADMIN_BOUND=true/)
+ for(const value of [email,adminToken,phrase,resetHash,key,booking.phone])assert.ok(!log.includes(value))
  await start()
  const approved=(await api()).bookings[0]
  assert.equal(approved.review,'approved')
  assert.equal(approved.note,'')
  assert.equal(approved.person,'测**')
+ assert.ok(!('phone' in approved))
  assert.equal((await api(undefined,key)).bookings[0].note,booking.note)
+ assert.equal((await api(undefined,key)).bookings[0].phone,booking.phone)
  assert.equal((await api()).admin,false)
  // A leftover deployment secret cannot re-enable the old reset endpoint.
  assert.deepEqual(await api({action:'login',password:p}),{})
@@ -188,7 +192,7 @@ try{
  assert.equal((await api()).admin,true)
  assert.match(await api({action:'cancel',id:approved.id},key),/登录/)
  await stop()
- assert.doesNotMatch(log,/PRE_EMAIL_RECOVERY_BACKUP_OK/)
+ assert.doesNotMatch(log,/PRE_BOOKING_CONTACT_BACKUP_OK/)
  cookie=''
  await start()
  assert.match(await api({action:'login',password:reset.newpass}),/密码不正确/)
@@ -197,6 +201,7 @@ try{
  assert.equal(restored.admin,true)
  assert.equal(restored.bookings[0].review,'approved')
  assert.equal(restored.bookings[0].note,booking.note)
+ assert.equal(restored.bookings[0].phone,booking.phone)
  assert.equal(restored.mail.admin,email)
  assert.equal(restored.mail.paused,true)
  assert.deepEqual(await api({action:'mailPause',scope:'admin',paused:false}),{})
@@ -204,8 +209,7 @@ try{
  assert.ok(!JSON.stringify(restored).includes(resetHash))
  assert.deepEqual(await api({action:'logout'}),{})
  assert.equal(fingerprint(snapshot),originalBackup)
- assert.equal(fingerprint(previousSnapshot),previousHash)
- assert.equal(fingerprint(emailJSBackup),emailJSHash)
+ assert.deepEqual(previousSnapshots.map(fingerprint),previousHashes)
  assert.deepEqual(inspect(source).bindings,before.bindings)
  assert.ok(inspect(source).rev>backup.rev)
  assert.equal(statSync(snapshot).mode&0o777,0o600)

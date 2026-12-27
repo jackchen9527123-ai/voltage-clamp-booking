@@ -138,6 +138,8 @@ dialog .bar{justify-content:space-between;margin-bottom:20px}
 dialog h2{font-size:20px}
 dialog p{font-size:14px;line-height:1.6;margin-bottom:12px}
 dialog p.hint{font-size:13px}
+dialog .contact-hint{margin:-8px 0 12px}
+input[name=phone]{font-variant-numeric:tabular-nums}
 .close{padding:6px;color:var(--muted)}
 .close svg{height:18px;width:18px;stroke-width:2.4}
 .formdevice{font-size:16px;gap:8px;font-weight:600}

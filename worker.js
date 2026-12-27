@@ -120,7 +120,9 @@ function updateBookings(state,x,admin,owner,field){
   check(original&&!original.canceled&&original.review==='approved'&&upcoming(original.start),'只能修改尚未开始的已批准预约')
  }
  const {day,start,end,device}=x
- const slot={day,start,end,device,person:field('person',24),note:field('note',200,false)}
+ const contact=bookingContact(x,original)
+ check(!contact.invalid,contact.message)
+ const slot={day,start,end,device,...contact,note:field('note',200,false)}
  checkSlot(state,slot,original,today,minute)
  if(!admin)check(!bookings.some(r=>!r.canceled&&r.review==='pending'&&r.device===device&&
    r.day===day&&r.start===start&&r.end===end&&r.person===slot.person),'相同的申请正在等待审批，请勿重复提交')

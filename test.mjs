@@ -20,7 +20,7 @@ function client(key,environment=env){
 }
 const key=crypto.randomUUID(),applicant=client(key),second=client(crypto.randomUUID())
 const visitor=client(),admin=client(crypto.randomUUID()),otherAdmin=client()
-const booking={action:'book',day:'2099-01-01',start:540,end:600,person:'王明',note:'private',device:1}
+const booking={action:'book',day:'2099-01-01',start:540,end:600,person:'王明',phone:'13800138000',note:'private',device:1}
 const login={action:'login',password:'admin'}
 const approve=id=>({action:'approve',id})
 const reject=id=>({action:'reject',id})
@@ -33,12 +33,26 @@ assert.match(await visitor({...booking,device:2}),/开放/)
 assert.match(await client('not-a-uuid')(booking),/标识/)
 for(const invalid of [
  {day:'2099-02-30'}, {day:'2099-01-01T00:00:00Z'}, {start:545},
- {start:450}, {start:600}, {end:1350}, {end:'600'}, {person:'  '},
- {person:{}}, {note:'长'.repeat(201)}
+ {start:450}, {start:600}, {end:1350}, {end:'600'}, {note:'长'.repeat(201)}
 ])assert.equal(typeof await applicant({...booking,...invalid}),'string')
 
+// Direct API calls must satisfy the same contact requirements in both roles.
+async function checkContact(api){
+ const slot={...booking,day:'2099-01-02'}
+ for(const person of [undefined,{},'  ','王','王·','王明2','王\n明','李'.repeat(25)]){
+  assert.match(await api({...slot,person}),/真实姓名/)
+ }
+ for(const phone of [
+  undefined,null,'',13800138000,'   ','12345678901','1380013800','138001380000',
+  '13800x38000','+86 12345678901','+123','+1234567890123456'
+ ]){
+  assert.match(await api({...slot,phone}),/手机/)
+ }
+}
+await checkContact(applicant)
+
 // Neither applicant-controlled fields nor a missing browser key can grant approval.
-const forged={...booking,review:'approved',mine:true,admin:true,canceled:true,reason:'test',ownerHash:key}
+const forged={...booking,phone:' +86 138-0013-8000 ',review:'approved',mine:true,admin:true,canceled:true,reason:'test',ownerHash:key}
 const results=await Promise.all([applicant(forged),applicant(forged)])
 assert.equal(results.filter(r=>typeof r==='string').length,1)
 assert.deepEqual(results.find(r=>r.id),{id:1,review:'pending'})
@@ -51,6 +65,7 @@ const mine=await read(applicant,1)
 assert.equal(mine.mine,true)
 assert.equal(mine.review,'pending')
 assert.equal(mine.note,booking.note)
+assert.equal(mine.phone,booking.phone)
 assert.ok(!mine.ownerHash&&!mine.canceled&&!mine.reason)
 assert.deepEqual(await second({...booking,person:'陈欢'}),{id:2,review:'pending'})
 const adjacent=await visitor({...booking,start:600,end:660})
@@ -65,8 +80,10 @@ assert.equal((await visitor()).usingDefault,false)
 assert.deepEqual(await admin(login),{})
 assert.equal((await admin()).usingDefault,true)
 assert.deepEqual(await otherAdmin(login),{})
+await checkContact(admin)
 assert.ok(!(await admin()).bookings.some(b=>'ownerHash' in b))
 assert.equal((await read(admin,1)).person,booking.person)
+assert.equal((await read(admin,1)).phone,booking.phone)
 assert.match(await admin({...booking,id:1}),/已批准/)
 assert.match(await admin(cancel(1)),/已批准/)
 assert.match(await admin({...device,id:undefined}),/一台/)
@@ -79,9 +96,11 @@ assert.deepEqual(await admin(device),{})
 
 // A single approval is atomic with rejection of partial and exact overlaps.
 const partial=await second({...booking,start:570,end:630,person:'周宁'})
-assert.deepEqual(await admin({...approve(1),start:600,person:'fake'}),{})
+assert.deepEqual(await admin({...approve(1),start:600,person:'fake',phone:'13900139000'}),{})
 assert.equal((await read(applicant,1)).start,540)
 assert.equal((await read(applicant,1)).review,'approved')
+assert.equal((await read(applicant,1)).phone,booking.phone)
+assert.equal((await read(admin,1)).phone,booking.phone)
 for(const id of [2,partial.id]){
  const rejected=await read(second,id)
  assert.equal(rejected.review,'rejected')
@@ -97,6 +116,8 @@ assert.match(await admin(booking),/已有/)
 assert.equal((await read(visitor,1)).note,'')
 assert.equal((await read(visitor,1)).person,'王**')
 assert.equal((await read(visitor,1)).mine,false)
+for(const api of [visitor,second])assert.ok(!('phone' in await read(api,1)))
+assert.ok(!JSON.stringify(await visitor()).includes(booking.phone))
 assert.equal((await read(applicant,1)).person,'王明')
 assert.deepEqual(await admin(cancel(1)),{})
 assert.equal((await read(applicant,1)).canceled,true)
@@ -117,8 +138,16 @@ assert.equal((await read(admin,direct.id)).mine,true)
 assert.equal((await read(second,original.id)).review,'rejected')
 const later={...booking,start:660,end:720}
 const wait=await applicant(later)
-assert.deepEqual(await admin({...later,id:direct.id}),direct)
+assert.match(await admin({...later,id:direct.id,phone:'  '}),/手机/)
+assert.equal((await read(admin,direct.id)).phone,booking.phone)
+assert.equal((await read(applicant,wait.id)).review,'pending')
+assert.deepEqual(await admin({...later,id:direct.id,phone:undefined}),direct)
+assert.equal((await read(admin,direct.id)).phone,booking.phone)
 assert.equal((await read(applicant,wait.id)).review,'rejected')
+assert.deepEqual(await admin({...later,id:direct.id,person:' Anne-Marie Smith ',phone:'+1 202-555-0123'}),direct)
+assert.equal((await read(admin,direct.id)).person,'Anne-Marie Smith')
+assert.equal((await read(admin,direct.id)).phone,'+12025550123')
+assert.ok(!('phone' in await read(visitor,direct.id)))
 const simultaneous=await Promise.all([applicant(booking),second({...booking,person:'吴凡'})])
 assert.equal(simultaneous.filter(r=>typeof r==='string').length,1)
 const first=simultaneous.find(r=>r.id)
@@ -178,18 +207,20 @@ old.fails=0
 delete old.lock
 old.devices=[1,2,3,4].map(id=>({id,name:'电压钳 0'+id+' 号',model:'旧型号',color:id-1,active:true}))
 const oldBooking={device:4,person:'测试',note:'保留',day:'2099-02-01',start:600,end:690}
+const oldRequest={...oldBooking,id:5,person:'实验室1',review:'pending',day:'2099-02-04'}
 old.bookings=[
  {...oldBooking,id:1},
  {...oldBooking,id:2,canceled:true},
  {...oldBooking,id:3,review:'pending'},
- {...oldBooking,id:4,review:'pending',day:'2001-02-03'}
+ {...oldBooking,id:4,review:'pending',day:'2001-02-03'},
+ oldRequest
 ]
 legacy.DB.prepare('INSERT INTO state VALUES (1,1,?)').bind(JSON.stringify(old)).run()
 const legacyVisitor=client(null,legacy),legacyAdmin=client(null,legacy)
 assert.deepEqual((await legacyVisitor()).devices,[{id:1,name:'电压钳',model:'',color:0,active:true}])
 assert.equal((await legacyVisitor()).bookings.length,1)
 assert.equal((await read(legacyVisitor,1)).review,'approved')
-assert.match(await legacyVisitor({...oldBooking,action:'book',device:1}),/已有/)
+assert.match(await legacyVisitor({...oldBooking,action:'book',device:1,phone:booking.phone}),/已有/)
 assert.deepEqual(await legacyAdmin({...login,password:newpass}),{})
 assert.equal((await read(legacyAdmin,1)).note,'保留')
 assert.ok((await legacyAdmin()).bookings.every(b=>b.device===1))
@@ -197,6 +228,15 @@ assert.equal((await read(legacyAdmin,2)).canceled,true)
 assert.match(await legacyAdmin(approve(3)),/已有/)
 assert.match(await legacyAdmin(approve(4)),/开始时间/)
 assert.deepEqual(await legacyAdmin(reject(3)),{})
+// Existing requests without contact numbers can still be approved, moved and canceled.
+assert.deepEqual(await legacyAdmin(approve(5)),{})
+const moved={...oldRequest,action:'book',device:1,start:570}
+assert.match(await legacyAdmin({...moved,person:'实验室2'}),/真实姓名/)
+assert.deepEqual(await legacyAdmin(moved),{id:5,review:'approved'})
+assert.equal((await read(legacyVisitor,5)).start,570)
+assert.equal((await read(legacyAdmin,5)).person,oldRequest.person)
+assert.deepEqual(await legacyAdmin(cancel(5)),{})
+assert.equal(await read(legacyVisitor,5),undefined)
 legacy.DB.close()
 
 // Two matching sample-device reservations must only occupy one slot after merging.
