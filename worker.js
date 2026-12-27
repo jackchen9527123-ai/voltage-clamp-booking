@@ -51,15 +51,21 @@ async function applicantDigest(req){
  return digest('booking:'+key.toLowerCase())
 }
 
+const publicBooking=b=>b.review==='approved'&&!b.canceled
+// Older free-text names may include a phone number. Keep it off the public list.
+function publicBookingName(person){
+ return String(person??'').replace(/[+＋(（]?\p{Nd}(?:[\s.()（）+＋\p{Pd}]*\p{Nd}){6,}[)）]?/gu,'').trim()||'预约人'
+}
+
 function visibleBookings(bookings,admin,owner){
  const visible=[]
  for(const {ownerHash,...booking} of bookings){
   const mine=!!owner&&ownerHash===owner
   if(admin||mine){
    visible.push({...booking,mine})
-  }else if(booking.review==='approved'&&!booking.canceled){
+  }else if(publicBooking(booking)){
    const {id,device,day,start,end,person,review}=booking
-   visible.push({id,device,day,start,end,review,mine:false,person:Array.from(person)[0]+'**',note:''})
+   visible.push({id,device,day,start,end,review,mine:false,person:publicBookingName(person),note:''})
   }
  }
  return visible
@@ -197,6 +203,13 @@ export default {async fetch(req,env){
  const x=await req.json()
  check(x&&typeof x==='object'&&!Array.isArray(x)&&typeof x.action==='string')
  const a=x.action
+ if(a==='bookingPhone'){
+  // Resolve one current public reservation on demand, independently of the calendar.
+  const booking=Number.isSafeInteger(x.id)&&x.id>0&&s.bookings.find(b=>b.id===x.id&&publicBooking(b))
+  check(booking,'该预约已不可查看，请刷新日历')
+  check((await db.prepare('SELECT rev FROM state WHERE id=1').first())?.rev===row.rev,'排期已更新，请刷新后重试')
+  return send({phone:booking.phone||''})
+ }
  if(a==='exportBookings'){
   if(x.scope==='admin')check(admin&&(await db.prepare('SELECT rev FROM state WHERE id=1').first())?.rev===row.rev,'请重新登录管理员账号或刷新后再导出')
   return send(exportBookings(s.bookings,x,admin,owner))

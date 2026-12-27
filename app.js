@@ -1,6 +1,7 @@
 const $ = q => document.querySelector(q)
 const dlg=$('dialog'), main=$('main')
 const paths = {
+ phone:'M5 3h3l2 5-2.5 2.5a15 15 0 0 0 6 6L16 14l5 2v3q0 2-2 2C10 21 3 14 3 5q0-2 2-2Z',
  download:'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',
  mail:'M4 4h16q2 0 2 2v12q0 2-2 2H4q-2 0-2-2V6q0-2 2-2M3 6l9 7 9-7',
  calendar:'M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2M7 3v4m10-4v4M3 10h18M7 14h1m4 0h1m4 0h.2M7 17h1m4 0h1',
@@ -266,10 +267,10 @@ function book(b){
   '<div class="formdevice">'+icon('calendar')+esc(device().name)+'<small>北京时间</small></div>'+
   field('预约日期','day',day,'date','required min="'+today()+'" max="9999-12-31"')+
   '<div class="pair"><label>开始时间<select name="start" onchange="this.form.elements.end.value=+this.value+30">'+options(slots.slice(0,-1),start)+'</select></label><label>结束时间<select name="end">'+options(slots.slice(1),end)+'</select></label></div>'+
-  field('真实姓名','person',b?.person,'text','required maxlength="48" placeholder="请输入预约人真实姓名" autocomplete="name"')+
+  field('真实姓名','person',b?.person,'text','required maxlength="48" placeholder="请输入预约人真实姓名" autocomplete="name" aria-describedby="contactHint"')+
   field(legacy?'手机号码（原预约可不填）':'手机号码','phone',b?.phone,'tel',
    (legacy?'':'required ')+'maxlength="32" inputmode="tel" autocomplete="tel" placeholder="请输入预约人手机号码" aria-describedby="contactHint"')+
-  '<p class="hint contact-hint" id="contactHint">手机号仅在本浏览器和管理员端可见。</p>'+
+  '<p class="hint contact-hint" id="contactHint">预约获批后，所有访客都能看到完整姓名，并可点击查看手机号。号码仅供协调预约使用。</p>'+
   field('备注（选填）','note',b?.note,'text','maxlength="200" placeholder="填写实验用途或其他说明"')+
   '<p class="hint">'+(state.admin?'管理员提交后直接生效，同时段的待审批申请将自动驳回。':'管理员批准后生效。'+(state.mail?.ready?(state.mail.applicant?'审批结果将通知 '+esc(maskAddress(state.mail.applicant))+'。':'可在「我的申请」绑定邮箱，接收审批结果。'):'请在本浏览器的「我的申请」查看进度。'))+'</p>',
   x=>{
@@ -375,6 +376,29 @@ function list(){
   '<div class="when">'+b.day+' 周'+week[weekday(b.day)]+'<small>'+times(b)+'</small></div>'+badge(b)+icon('right'),'record')).join('')||
   '<div class="empty">'+icon(tab===3?'review':'calendar')+'<h3>'+zero+'</h3>'+(tab===1&&!q?btn('go(0)','查看预约日历','link'):'')+'</div>'
 }
+function phoneLink(value){
+ if(!value)return '未填写'
+ const number=String(value)
+ if(!/^\+?[0-9]{7,15}$/.test(number))return esc(number)
+ return '<a class="call-number" href="tel:'+number+'" aria-label="拨打 '+number+'">'+icon('phone')+number+'</a>'
+}
+async function revealPhone(button,id){
+ const row=button.parentElement,error=$('#error')
+ button.disabled=true
+ button.textContent='正在查询…'
+ error.textContent=''
+ try{
+  const {phone}=await requestAction({action:'bookingPhone',id})
+  if(!button.isConnected||!dlg.open)return
+  row.innerHTML=phoneLink(phone)
+  row.querySelector('a')?.focus({preventScroll:true})
+ }catch(e){
+  if(!button.isConnected||!dlg.open)return
+  button.disabled=false
+  button.innerHTML=icon('phone')+'查看手机号'
+  error.textContent=/[\u4e00-\u9fa5]/.test(e.message)?e.message:'查询失败，请重试'
+ }
+}
 function detail(id){
  const b=find(id)
  if(!b)return toast('记录已更新，请刷新后查看')
@@ -389,12 +413,14 @@ function detail(id){
  }else if(pending(b))extra='<p class="hint">正在等待管理员审批，尚未占用此时段。</p>'
  else if(status(b)==='已过期')extra='<p class="hint">开始前未获批准，请重新申请。</p>'
  const pairs=[['申请编号','#'+b.id],['仪器',device().name],['申请人',b.person],['预约日期',b.day+' 周'+week[weekday(b.day)]],['使用时间',times(b)]]
- if(b.mine||state.admin){
-  pairs.splice(3,0,['手机号码',b.phone||'未填写'])
-  pairs.push(['备注',b.note||'无'])
+ const privateView=b.mine||state.admin
+ if(privateView||approved(b)){
+  const contact=privateView?phoneLink(b.phone):btn('revealPhone(this,'+b.id+')',icon('phone')+'查看手机号','link reveal-phone')
+  pairs.splice(3,0,['手机号码',null,contact])
  }
+ if(privateView)pairs.push(['备注',b.note||'无'])
  if(b.reason)pairs.push(['驳回原因',b.reason])
- modal('申请详情','<dl><div><dt>状态</dt><dd>'+badge(b)+'</dd></div>'+pairs.map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl>'+extra+(actions?'<footer>'+actions+'</footer>':''))
+ modal('申请详情','<dl><div><dt>状态</dt><dd>'+badge(b)+'</dd></div>'+pairs.map(([k,v,contact])=>'<div><dt>'+k+'</dt><dd'+(contact?' aria-live="polite"':'')+'>'+(contact??esc(v))+'</dd></div>').join('')+'</dl>'+extra+(actions?'<footer>'+actions+'</footer>':''))
 }
 function reject(id){
  modal('驳回申请',field('驳回原因（选填）','reason','','text','maxlength="120" placeholder="申请人可查看驳回原因"'),x=>post({...x,action:'reject',id},'申请已驳回'),'确认驳回')
@@ -687,7 +713,7 @@ function mailRoute(){
  else if(/^unsubscribe=[0-9a-f-]{36}$/i.test(route))removeEmail(route.slice('unsubscribe='.length))
 }
 function help(){
- modal('预约帮助','<p>开放时段为北京时间 08:00 至 22:00。点击第一格和最后一格，即可选择连续时段。也可在申请表中调整时间。</p><p>新预约请填写真实姓名和手机号码。公开日历仅显示姓名首字，不显示手机号。请使用个人设备提交申请。</p><p>个人申请获批后才会出现在日历上。管理员批准一份申请后，系统会驳回同时段的其他申请。开始前未获批准的申请会过期。</p><p>在提交申请的浏览器中打开「我的申请」，可查看进度或按时间段导出 Excel。清除网站数据会丢失查询凭据。公共电脑上请勿填写敏感信息。</p><p>如需取消或修改，请联系管理员。管理员登录后可审批申请、设置仪器、修改密码，或在「预约记录」导出指定时间段的记录。</p><p>申请人可在「我的申请」绑定邮箱，接收审批结果，也可随时解除绑定。</p><p>管理员可在「邮件通知」绑定邮箱并查看邮件额度。暂停新申请提醒后，仍可用此邮箱找回密码。更换管理员邮箱或发件配置时，需先通过原邮箱验证。</p><p>忘记管理员密码时，请在登录页选择「忘记密码？」并用已绑定的管理员邮箱接收验证码。未绑定或无法收件，请联系站点维护者。</p>')
+ modal('预约帮助','<p>开放时段为北京时间 08:00 至 22:00。点击第一格和最后一格，即可选择连续时段。也可在申请表中调整时间。</p><p>新预约请填写真实姓名和手机号码。预约获批后，所有访客都能看到完整姓名。在日历或预约记录中打开详情，点击「查看手机号」即可联系预约人。请仅用于协调预约。请使用个人设备提交申请。</p><p>个人申请获批后才会出现在日历上。管理员批准一份申请后，系统会驳回同时段的其他申请。开始前未获批准的申请会过期。</p><p>在提交申请的浏览器中打开「我的申请」，可查看进度或按时间段导出 Excel。清除网站数据会丢失查询凭据。公共电脑上请勿填写敏感信息。</p><p>如需取消或修改，请联系管理员。管理员登录后可审批申请、设置仪器、修改密码，或在「预约记录」导出指定时间段的记录。</p><p>申请人可在「我的申请」绑定邮箱，接收审批结果，也可随时解除绑定。</p><p>管理员可在「邮件通知」绑定邮箱并查看邮件额度。暂停新申请提醒后，仍可用此邮箱找回密码。更换管理员邮箱或发件配置时，需先通过原邮箱验证。</p><p>忘记管理员密码时，请在登录页选择「忘记密码？」并用已绑定的管理员邮箱接收验证码。未绑定或无法收件，请联系站点维护者。</p>')
 }
 dlg.addEventListener('cancel',e=>{if(saving)e.preventDefault()})
 dlg.addEventListener('close',()=>{if(!dlg.open)dlg.replaceChildren()})

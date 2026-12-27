@@ -190,7 +190,7 @@ try{
  const approved=(await api()).bookings[0]
  assert.equal(approved.review,'approved')
  assert.equal(approved.note,'')
- assert.equal(approved.person,'测**')
+ assert.equal(approved.person,booking.person)
  assert.ok(!('phone' in approved))
  assert.equal((await api(undefined,key)).bookings[0].note,booking.note)
  assert.equal((await api(undefined,key)).bookings[0].phone,booking.phone)
