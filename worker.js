@@ -268,9 +268,16 @@ export default {async fetch(req,env){
    env.accounts.logout(token)
    clearCookie(headers)
   }else{
-   headers['Set-Cookie']=await env.accounts.authenticate(x,token,phoneNumber,env.clientIp||'local')
+   const result=await env.accounts.authenticate(x,token,phoneNumber,env.clientIp||'local')
+   if(result.mustChangePassword)return send(result)
+   headers['Set-Cookie']=result
   }
   return send({})
+ }
+ if(a==='adminUsers'){
+  check(admin&&s.sessions[token]>Date.now()&&(await db.prepare('SELECT rev FROM state WHERE id=1').first())?.rev===row.rev,
+    '请先登录管理员账号或刷新后重试')
+  return send({users:env.accounts.list(s.bookings)})
  }
  if(a==='bookingPhone'){
   // Resolve one current public reservation on demand, independently of the calendar.
@@ -301,9 +308,10 @@ export default {async fetch(req,env){
   return send({})
  }
  if(user&&['login','logout','reset'].includes(a))throw Error('请先退出个人账号')
- if(a==='login'||a==='password'||a==='reset'){
+ const resetUser=a==='adminResetUser'
+ if(a==='login'||a==='password'||a==='reset'||resetUser){
   const reset=a==='reset'
-  if(a==='password')check(admin,'请先登录管理员账号')
+  if(a==='password'||resetUser)check(admin,'请先登录管理员账号')
   if(reset){
    check(env.mail&&typeof x.email==='string'&&typeof x.code==='string','请通过绑定邮箱获取验证码')
    resetProof=env.mail.authorizeReset(x.email,x.code)
@@ -311,7 +319,9 @@ export default {async fetch(req,env){
   const checkPassword=async password=>s.pass?await hash(password,s.salt)===s.pass:password==='admin'
   if(!reset&&!(await checkPassword(field('password',128)))){
    if(++s.fails>=8){s.lock=Date.now()+60000;s.fails=0}
-   error='密码不正确'
+   error=resetUser?'管理员密码不正确':'密码不正确'
+  }else if(resetUser){
+   return send(await env.accounts.resetUser(field('username',64),row.rev,s.sessions[token]))
   }else{
    s.fails=0
    delete s.lock

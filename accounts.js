@@ -63,19 +63,39 @@ function userAccess(register=false,onLogin){
   (register?'minlength="2" maxlength="24" placeholder="2–24 位，中文、字母、数字、_ 或 -"':'maxlength="32" placeholder="请输入用户名或手机号"'))
  const phone=field('手机号码','phone','','tel','required maxlength="32" inputmode="tel" autocomplete="tel" placeholder="请输入本人手机号码"')
  const password=field('密码','password','','password','required minlength="8" maxlength="128" autocomplete="'+(register?'new-password':'current-password')+'" placeholder="'+(register?'至少 8 位':'请输入密码')+'"')
- const info=register?'请使用本人手机号。预约获批后，访客可看到完整姓名并点击查看手机号。':'登录同一账号，即可在手机和电脑上查看申请、补交反馈和导出记录。'
+ const info=register?'请使用本人手机号。预约获批后，访客可看到完整姓名并点击查看手机号。':'忘记密码请联系管理员。拿到临时密码后，在这里登录并设置新密码。'
  modal('个人账号',
   '<div class="switch access-tabs">'+['登录','注册'].map((t,i)=>
    '<button type="button" aria-label="'+(i===+register?'当前页面 · ':'')+t+'" aria-pressed="'+(i===+register)+'" class="'+(i===+register?'selected':'')+'">'+t+'</button>').join('')+'</div>'+
   identity+(register?phone:'')+password+'<p class="hint">'+info+'</p>',
   async x=>{
    const ok=await post({...x,username:x.username.trim(),action:register?'register':'userLogin'},register?'注册成功，已登录':'登录成功')
-   if(ok&&state?.user)onLogin?.()
-   else if(ok&&state)toast('登录状态未保存，请允许此站点使用 Cookie 后重新登录')
+   if(ok?.mustChangePassword)return replaceTemporaryPassword(x.username.trim(),x.password,onLogin)
+   completeSignIn(ok,onLogin)
   },register?'注册并登录':'登录')
  dlg.querySelectorAll('.access-tabs button').forEach((el,i)=>{
   if(i!==+register)el.onclick=()=>userAccess(!!i,onLogin)
  })
+}
+
+function completeSignIn(ok,onLogin){
+ if(ok&&state?.user)onLogin?.()
+ else if(ok&&state)toast('登录状态未保存，请允许此站点使用 Cookie 后重新登录')
+}
+
+// Keep the temporary password inside this form's handler, never in state or an input attribute.
+function replaceTemporaryPassword(username,password,onLogin){
+ const input=(label,name)=>field(label,name,'','password','required autocomplete="new-password" minlength="8" maxlength="128"')
+ modal('设置新密码',
+  '<input type="hidden" name="username" autocomplete="username" value="'+esc(username)+'">'+
+  '<p class="hint">已验证临时密码。请为 '+esc(username)+' 设置自己的新密码，保存后即可登录。</p>'+
+  input('新密码（至少 8 位）','newpass')+input('确认新密码','repeat'),
+  async({newpass,repeat})=>{
+   if(newpass!==repeat)return $('#error').textContent='两次输入的密码不一致'
+   if(newpass===password)return $('#error').textContent='新密码不能与临时密码相同'
+   const ok=await post({action:'userLogin',username,password,newpass},'新密码已保存，已登录')
+   completeSignIn(ok,onLogin)
+  },'保存并登录')
 }
 
 function userPassword(){

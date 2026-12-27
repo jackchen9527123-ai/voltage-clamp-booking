@@ -8,6 +8,7 @@ const paths = {
  list:'M8 5H5v16h14V5h-3M9 3h6v4H9zM9 12h6m-6 4h5',
  history:'M3 12a9 9 0 1 1 2 5M3 6v6h5m4-5v5l3 2',
  review:'M4 5h4m8 0h4v16H4V5m4-2h8v4H8zM8 14l3 3 5-6',
+ users:'M14 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M2 21v-2a8 5 0 0 1 16 0v2M17 5a3.5 3.5 0 0 1 0 6.5M20 15q2 1 2 4v2',
  user:'M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21v-2a8 5 0 0 1 16 0v2',
  help:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 4 3q-1 .5-1 2M12 17h.1',
  info:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 11v6m0-10v.1',
@@ -91,6 +92,7 @@ async function post(data,msg,done){
  controls.forEach(el=>el.disabled=true)
  try{
   const body=await requestAction(data)
+  if(data.action==='userLogin'&&body.mustChangePassword)return body
   dlg.close()
   if(!['register','userLogin'].includes(data.action))range=null
   if(['logout','userLogout','login','reset','register','userLogin','password','userPassword'].includes(data.action)){
@@ -503,6 +505,7 @@ function account(action='login',onLogin){
  if(state.user)return switchAccount(()=>account(action,onLogin))
  if(state.admin&&action==='login'){
   return modal('管理员',btn('dlg.close();go(3)',icon('review')+'申请审批'+icon('right'),'menu')+
+   btn('manageUsers()',icon('users')+'用户管理'+icon('right'),'menu')+
    btn("exportPanel('admin')",icon('download')+'导出预约记录'+icon('right'),'menu')+
    btn("mailPanel('admin')",icon('mail')+'邮件通知'+icon('right'),'menu')+
    btn('equipment()',icon('edit')+'仪器设置'+icon('right'),'menu')+
@@ -779,7 +782,7 @@ function mailRoute(){
  else if(/^unsubscribe=[0-9a-f-]{36}$/i.test(route))removeEmail(route.slice('unsubscribe='.length))
 }
 function help(){
- modal('预约帮助','<p>首次预约请在右上角选择「登录 / 注册」，使用本人手机号、用户名和密码注册。下次可用用户名或手机号登录，手机和电脑都能查看自己的申请。公共设备用完请退出登录。</p><p>开放时段为北京时间 08:00 至 22:00。点击第一格和最后一格，即可选择连续时段。也可在申请表中调整时间。</p><p>新预约请填写真实姓名，手机号由账号自动带入。预约获批后，所有访客都能看到完整姓名。在日历或预约记录中打开详情，点击「查看手机号」即可联系预约人。请仅用于协调预约。</p><p>到达预约结束时间后，在「我的申请」选择待反馈记录，填写仪器状态。如有异常，请说明情况。照片选填。补齐所有待反馈记录后即可再次预约。反馈和照片仅申请人及管理员可以查看，点击照片可双指或滚轮缩放。</p><p>个人申请获批后才会出现在日历上。管理员批准一份申请后，系统会驳回同时段的其他申请。开始前未获批准的申请会过期。</p><p>登录后打开「我的申请」，可查看进度或按时间段导出 Excel。导出包含仪器状态和情况说明。注册前的预约需联系管理员，核实身份后逐条关联。</p><p>如需取消或修改，请联系管理员。管理员登录后可审批申请、为已注册用户新建预约，或在「预约记录」导出指定时间段的记录。在旧预约详情中点击「关联个人账号」，核实本人后即可关联。</p><p>申请人可在「我的申请」绑定邮箱，接收审批结果，也可随时解除绑定。</p><p>管理员可在「邮件通知」绑定邮箱并查看邮件额度。暂停新申请提醒后，仍可用此邮箱找回密码。更换管理员邮箱或发件配置时，需先通过原邮箱验证。</p><p>忘记管理员密码时，请在登录页选择「忘记密码？」并用已绑定的管理员邮箱接收验证码。未绑定或无法收件，请联系站点维护者。</p>')
+ modal('预约帮助','<p>首次预约请在右上角选择「登录 / 注册」，使用本人手机号、用户名和密码注册。下次可用用户名或手机号登录，手机和电脑都能查看自己的申请。公共设备用完请退出登录。</p><p>开放时段为北京时间 08:00 至 22:00。点击第一格和最后一格，即可选择连续时段。也可在申请表中调整时间。</p><p>新预约请填写真实姓名，手机号由账号自动带入。预约获批后，所有访客都能看到完整姓名。在日历或预约记录中打开详情，点击「查看手机号」即可联系预约人。请仅用于协调预约。</p><p>到达预约结束时间后，在「我的申请」选择待反馈记录，填写仪器状态。如有异常，请说明情况。照片选填。补齐所有待反馈记录后即可再次预约。反馈和照片仅申请人及管理员可以查看，点击照片可双指或滚轮缩放。</p><p>个人申请获批后才会出现在日历上。管理员批准一份申请后，系统会驳回同时段的其他申请。开始前未获批准的申请会过期。</p><p>登录后打开「我的申请」，可查看进度或按时间段导出 Excel。导出包含仪器状态和情况说明。注册前的预约需联系管理员，核实身份后逐条关联。</p><p>如需取消或修改，请联系管理员。管理员登录后可审批申请、为已注册用户新建预约，或在「预约记录」导出指定时间段的记录。在旧预约详情中点击「关联个人账号」，核实本人后即可关联。</p><p>管理员可在「管理员 → 用户管理」按用户名或手机号查找用户，查看该账号的预约记录。个人忘记密码时，请联系管理员核实身份并重置密码。临时密码在 30 分钟内有效，登录后需设置新密码。</p><p>申请人可在「我的申请」绑定邮箱，接收审批结果，也可随时解除绑定。</p><p>管理员可在「邮件通知」绑定邮箱并查看邮件额度。暂停新申请提醒后，仍可用此邮箱找回密码。更换管理员邮箱或发件配置时，需先通过原邮箱验证。</p><p>忘记管理员密码时，请在登录页选择「忘记密码？」并用已绑定的管理员邮箱接收验证码。未绑定或无法收件，请联系站点维护者。</p>')
 }
 dlg.addEventListener('cancel',e=>{if(saving)e.preventDefault()})
 dlg.addEventListener('close',()=>{if(!dlg.open)dlg.replaceChildren()})

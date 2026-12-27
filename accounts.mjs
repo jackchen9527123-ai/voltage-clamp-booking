@@ -40,6 +40,10 @@ export function createAccounts(db){
       owner TEXT NOT NULL REFERENCES accounts(owner) ON DELETE CASCADE,
       expires INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS account_resets (
+      owner TEXT PRIMARY KEY NOT NULL REFERENCES accounts(owner) ON DELETE CASCADE,
+      salt BLOB NOT NULL, hash BLOB NOT NULL, expires INTEGER NOT NULL
+    );
     CREATE INDEX IF NOT EXISTS account_session_owner ON account_sessions(owner);
     CREATE INDEX IF NOT EXISTS account_session_expiry ON account_sessions(expires);
     COMMIT;
@@ -70,6 +74,36 @@ export function createAccounts(db){
     run('INSERT INTO account_sessions VALUES (?,?,?)',digest(cookie),owner,now+lifetime*1000)
     return 'clamp='+cookie+'; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age='+lifetime
   }
+  function list(bookings){
+    // Count by immutable account ID. A matching phone or name cannot establish ownership.
+    const counts=new Map()
+    for(const b of bookings)if(b.ownerHash)counts.set(b.ownerHash,(counts.get(b.ownerHash)||0)+1)
+    return db.prepare(summary+' ORDER BY created DESC,folded').all()
+      .map(({owner,username,phone})=>({username,phone,bookingCount:counts.get(owner)||0}))
+  }
+
+  async function resetUser(username,rev,adminExpires){
+    const user=get('SELECT owner,hash FROM accounts WHERE folded=?',normalize(username).toLowerCase())
+    check(user,'找不到该注册用户，请刷新后重试')
+    const temporaryPassword=randomBytes(12).toString('base64url')
+    const salt=randomBytes(16)
+    const hash=await passwordHash(temporaryPassword,salt)
+    return transaction(()=>{
+      // The administrator may have signed out or changed password during hashing.
+      check(adminExpires>Date.now()&&get('SELECT rev FROM state WHERE id=1')?.rev===rev,
+        '管理员登录或预约数据已更新，请刷新后重试')
+      const expiresAt=Date.now()+30*minute
+      // Revoke the old credential, including in-flight logins. Keep the temporary
+      // credential separate so it can never act as an ordinary password.
+      check(run('UPDATE accounts SET salt=?,hash=?,failed=0,locked=0 WHERE owner=? AND hash=?',
+        randomBytes(16),randomBytes(32),user.owner,user.hash).changes===1,'账号刚刚变更，请刷新后重试')
+      run('DELETE FROM account_sessions WHERE owner=?',user.owner)
+      run('INSERT OR REPLACE INTO account_resets(owner,salt,hash,expires) VALUES(?,?,?,?)',
+        user.owner,salt,hash,expiresAt)
+      return {temporaryPassword,expiresAt}
+    })
+  }
+
   // Bound repeated unauthenticated registrations and guesses without writing a
   // permanent client-address log. Per-account failed attempts also survive restart.
   const attempts=new Map()
@@ -110,15 +144,24 @@ export function createAccounts(db){
       :phone?get('SELECT * FROM accounts WHERE phone=?',phone):get('SELECT * FROM accounts WHERE folded=?',folded)
     check(typeof x.password==='string'&&x.password.length>0&&x.password.length<=128,loginError)
     check(!row||row.locked<=Date.now(),busy)
-    const proof=await passwordHash(x.password,row?.salt||randomBytes(16))
-    if(!row||!timingSafeEqual(row.hash,proof)){
+    const pending=row&&get('SELECT * FROM account_resets WHERE owner=?',row.owner)
+    const credential=pending||row
+    const proof=await passwordHash(x.password,credential?.salt||randomBytes(16))
+    if(!row||!timingSafeEqual(credential.hash,proof)){
       if(row)run(`UPDATE accounts SET failed=CASE WHEN failed>=7 THEN 0 ELSE failed+1 END,
         locked=CASE WHEN failed>=7 THEN ? ELSE locked END WHERE owner=? AND hash=? AND locked<=?`,
         Date.now()+minute,row.owner,row.hash,Date.now())
       throw Error(change?'原密码不正确':loginError)
     }
+    const expired='临时密码已失效，请联系管理员重新生成'
+    if(pending){
+      check(!change&&pending.expires>Date.now()&&
+        get('SELECT 1 FROM account_resets WHERE owner=? AND hash=?',row.owner,pending.hash),expired)
+      // This step only prompts for a replacement. Never issue a session with a temporary password.
+      if(x.newpass===undefined)return {mustChangePassword:true}
+    }else if(!change)check(x.newpass===undefined,expired)
     let salt=row.salt,hash=row.hash
-    if(change){
+    if(change||pending){
       check(newPassword(x.newpass)!==x.password,'新密码需不同于原密码')
       salt=randomBytes(16)
       hash=await passwordHash(x.newpass,salt)
@@ -126,11 +169,13 @@ export function createAccounts(db){
     return transaction(()=>{
       // An in-flight sign-in must not resurrect a session after a password change.
       if(change)check(session(token)?.owner===row.owner,requireLogin)
+      if(pending)check(run('DELETE FROM account_resets WHERE owner=? AND hash=? AND expires>?',
+        row.owner,pending.hash,Date.now()).changes===1,expired)
       check(run('UPDATE accounts SET failed=0,locked=0,salt=?,hash=? WHERE owner=? AND hash=? AND locked<=?',
         salt,hash,row.owner,row.hash,Date.now()).changes===1,'账号状态已变更，请重新登录')
       if(change)run('DELETE FROM account_sessions WHERE owner=?',row.owner)
       return issue(row.owner,token)
     })
   }
-  return {session,byName,byOwner,logout,authenticate}
+  return {session,byName,byOwner,logout,authenticate,list,resetUser}
 }

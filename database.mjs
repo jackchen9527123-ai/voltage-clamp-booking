@@ -38,7 +38,8 @@ function readRecords(db,full){
   if(bindings?.some(({owner,email,token})=>!owner||!email||!token||(!row&&owner==='admin'))){
     throw new Error('Unexpected mail binding')
   }
-  const records={rows,bindings,bookings}
+  const users=hasTable(db,'accounts')?db.prepare('SELECT count(*) AS count FROM accounts').get().count:0
+  const records={rows,bindings,bookings,users}
   if(full){
     // Compare all application tables and their definitions once, before publication.
     records.schema=db.prepare("SELECT type,name,sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' ORDER BY type,name").all()
@@ -52,7 +53,7 @@ function verifySnapshot(file,original){
   const copy=new DatabaseSync(file,{readOnly:true})
   try{
     const records=readRecords(copy,!!original)
-    if((!records.rows.length&&!records.bindings?.length)||(original&&!isDeepStrictEqual(records,original))){
+    if((!records.rows.length&&!records.bindings?.length&&!records.users)||(original&&!isDeepStrictEqual(records,original))){
       throw new Error('SQLite snapshot verification failed')
     }
   }finally{copy.close()}
@@ -66,7 +67,7 @@ function snapshotBefore(db,file,feature){
   const exists=existsSync(target)
   const original=readRecords(db,!exists)
   if(exists)return verifySnapshot(target)
-  if(!original.rows.length&&!original.bindings?.length)return
+  if(!original.rows.length&&!original.bindings?.length&&!original.users)return
   const temporary=target+'.'+randomUUID()+'.tmp'
   const descriptor=openSync(temporary,'wx',0o600)
   try{
@@ -148,6 +149,7 @@ export function connect(file){
     if(hasTable(db,'state')){
       if(!hasTable(db,'booking_feedback'))snapshotBefore(db,file,'feedback')
       if(!hasTable(db,'accounts'))snapshotBefore(db,file,'accounts')
+      else if(!hasTable(db,'account_resets'))snapshotBefore(db,file,'management')
     }else{
       if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table'").get())throw new Error('Missing booking state table')
       db.exec(readFileSync(new URL('./drizzle/0000.sql', import.meta.url),'utf8'))
