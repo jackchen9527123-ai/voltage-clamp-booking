@@ -47,6 +47,10 @@ export function createAccounts(db){
       owner TEXT PRIMARY KEY NOT NULL REFERENCES accounts(owner) ON DELETE CASCADE,
       salt BLOB NOT NULL, hash BLOB NOT NULL, expires INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS contact_grants (
+      owner TEXT PRIMARY KEY NOT NULL REFERENCES accounts(owner) ON DELETE CASCADE,
+      granted INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS booking_blocks (
       owner TEXT PRIMARY KEY NOT NULL REFERENCES accounts(owner) ON DELETE CASCADE,
       since INTEGER NOT NULL, reason TEXT NOT NULL DEFAULT '', expires INTEGER
@@ -80,6 +84,11 @@ export function createAccounts(db){
     ?{disabled:true,disabledReason:row.reason,disabledUntil:row.expires}
     :{disabled:false}
   const access=owner=>permission(block(owner))
+  // Registration and booking approval never confer access to another person's details.
+  const canViewContacts=owner=>!!owner&&!!get(`SELECT 1 FROM contact_grants g
+    WHERE g.owner=? AND NOT EXISTS (
+      SELECT 1 FROM booking_blocks b WHERE b.owner=g.owner AND ${active}
+    )`,owner,Date.now())
   const session=token=>get(`SELECT a.owner,a.username,a.phone FROM account_sessions s
     JOIN accounts a USING(owner) WHERE s.token=? AND s.expires>?`,token,Date.now())
   const logout=token=>run('DELETE FROM account_sessions WHERE token=?',token)
@@ -105,10 +114,27 @@ export function createAccounts(db){
     // Count by immutable account ID. A matching phone or name cannot establish ownership.
     const counts=new Map()
     for(const b of bookings)if(b.ownerHash)counts.set(b.ownerHash,(counts.get(b.ownerHash)||0)+1)
-    return db.prepare(`SELECT a.owner,a.username,a.phone,b.reason,b.expires
+    return db.prepare(`SELECT a.owner,a.username,a.phone,b.reason,b.expires,g.granted
       FROM accounts a LEFT JOIN booking_blocks b ON b.owner=a.owner AND ${active}
+      LEFT JOIN contact_grants g ON g.owner=a.owner
       ORDER BY a.created DESC,a.folded`).all(Date.now())
-      .map(row=>({username:row.username,phone:row.phone,...permission(row),bookingCount:counts.get(row.owner)||0}))
+      .map(row=>({username:row.username,phone:row.phone,...permission(row),bookingCount:counts.get(row.owner)||0,
+        ...(row.granted!=null?{contactAccess:true}:{})}))
+  }
+
+  function setContactAccess(username,contactAccess,rev,adminExpires){
+    check(typeof contactAccess==='boolean','请选择有效的联系方式权限')
+    return transaction(()=>{
+      const now=Date.now()
+      check(adminExpires>now&&get('SELECT rev FROM state WHERE id=1')?.rev===rev,
+        '管理员登录或预约数据已更新，请刷新后重试')
+      const account=byName(username)
+      check(account,'找不到该注册用户，请刷新后重试')
+      if(contactAccess)run('INSERT INTO contact_grants(owner,granted) VALUES(?,?) ON CONFLICT(owner) DO NOTHING',
+        account.owner,now)
+      else run('DELETE FROM contact_grants WHERE owner=?',account.owner)
+      return {contactAccess}
+    })
   }
 
   // The latest block may already have expired. Include it in the same read as
@@ -266,5 +292,6 @@ export function createAccounts(db){
       return issue(row.owner,token)
     })
   }
-  return {session,byName,byOwner,logout,authenticate,list,resetUser,isDisabled,access,setDisabled,blockHistory}
+  return {session,byName,byOwner,logout,authenticate,list,resetUser,isDisabled,access,setDisabled,blockHistory,
+    canViewContacts,setContactAccess}
 }

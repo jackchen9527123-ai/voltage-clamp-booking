@@ -153,6 +153,7 @@ export function connect(file){
       else if(!hasTable(db,'booking_blocks'))snapshotBefore(db,file,'permissions')
       else if(!hasBlockExpiry(db))snapshotBefore(db,file,'expiry')
       else if(!hasTable(db,'booking_block_history'))snapshotBefore(db,file,'history')
+      else if(!hasTable(db,'contact_grants'))snapshotBefore(db,file,'contacts')
     }else{
       if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table'").get())throw new Error('Missing booking state table')
       db.exec(readFileSync(new URL('./drizzle/0000.sql', import.meta.url),'utf8'))

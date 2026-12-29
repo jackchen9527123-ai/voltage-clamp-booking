@@ -33,10 +33,12 @@ const btn=(fn,t,c='',attr='')=>'<button type="button" class="'+c+'" onclick="'+f
 const arrow=(fn,dir,label)=>btn(fn,icon(dir),'arrow','aria-label="'+label+'"')
 let date=today(), month=date.slice(0,7)+'-01', tab=0,mode=0,state, timer,query='', filter='全部'
 let range=null, saving=false, requestId=0, lastMinute=-1
-const device=()=>state.devices[0], find=id=>state.bookings.find(b=>b.id===id)
+const device=()=>state.devices[0], find=id=>Number.isSafeInteger(id)&&state.bookings.find(b=>b.id===id)
 const approved=b=>!b.canceled&&b.review==='approved'
 const status=b=>b.canceled?'已取消':b.review==='rejected'?'已驳回':b.review==='pending'?(past(b.day,b.start)?'已过期':'待审批'):past(b.day,b.end)?'已结束':past(b.day,b.start)?'使用中':'已批准'
 const pending=b=>status(b)==='待审批'
+const canCoordinate=()=>state.admin||state.user?.contactAccess===true
+const canOpen=b=>!!b&&Number.isSafeInteger(b.id)&&(b.mine||canCoordinate())
 const occupied=(s,a,b)=>state.bookings.find(r=>approved(r)&&r.day===s&&r.start<b&&a<r.end)
 const conflicts=(s,a,b)=>state.bookings.filter(r=>pending(r)&&r.day===s&&r.start<b&&a<r.end)
 const duration=(a,b)=>(b-a<60?b-a+' 分钟':(b-a)/60+' 小时')
@@ -88,7 +90,17 @@ async function refresh(force=true,error=null){
    tab=0;filter='全部';query='';range=null
    toast('登录状态已更新')
   }
+  if(state?.user?.contactAccess&&!next.user?.contactAccess)query=''
   state=next
+  // Discard an open contact card if the grant or the approved booking disappeared.
+  const card=dlg.querySelector('[data-contact-id]')
+  if(card){
+   const current=find(Number(card.dataset.contactId))
+   if(!canOpen(current)||!approved(current)){
+    dlg.close()
+    dlg.replaceChildren()
+   }
+  }
   watchPermission()
   if(!same&&dlg.open&&$('#memberPermission'))$('#memberPermission').innerHTML=permissionNotice()
   if(state.user?.disabled){
@@ -243,7 +255,7 @@ function calendar(){
   return bar+'<div class="week">'+seq(7,i=>{
    const s=add(start,i),rows=state.bookings.filter(b=>approved(b)&&b.day===s).sort((a,b)=>a.start-b.start)
    return '<div class="weekrow">'+btn("choose('"+s+"',0)",'<small>周'+week[i]+'</small><b>'+ +s.slice(8)+'</b>',s===today()?'today':'')+
-    '<div>'+(rows.length?rows.map(b=>btn('detail('+b.id+')',times(b)+slotPerson(b),'event','title="'+esc(b.person)+' · 查看预约"')).join(''):'<small>暂无预约</small>')+'</div>'+
+    '<div>'+(rows.length?rows.map(b=>btn(canOpen(b)?'detail('+b.id+')':'',times(b)+slotPerson(b),'event',slotAction(b))).join(''):'<small>暂无预约</small>')+'</div>'+
     btn("choose('"+s+"',0)",'查看'+icon('right'),'link')+'</div>'
   })+'</div>'
  }
@@ -257,15 +269,18 @@ function calendar(){
   '<div class="selection">'+selection()+'</div>'
 }
 function slotPerson(b){
- return b?'<small class="slot-person">'+esc(b.person)+'</small>':''
+ return b?'<small class="slot-person">'+(canOpen(b)?esc(b.person):'已占用')+'</small>':''
+}
+function slotAction(b){
+ return canOpen(b)?'title="'+esc(b.person)+' · 查看预约"':'disabled'
 }
 function slot(m){
  const b=occupied(date,m,m+30),disabled=state.user?.disabled||past(date,m)||!device().active
  const selected=range&&m>=range.start&&m<range.end
  const label=time(m)+' – '+time(m+30)
- return btn(b?'detail('+b.id+')':'pick('+m+')',time(m)+'<span> – '+time(m+30)+'</span>'+slotPerson(b),
+ return btn(b?(canOpen(b)?'detail('+b.id+')':''):'pick('+m+')',time(m)+'<span> – '+time(m+30)+'</span>'+slotPerson(b),
   b?'taken':disabled?'unavailable':selected?'picked':'free',
-  'data-slot="'+m+'" aria-label="'+label+(b?' 已预约，'+esc(b.person):'')+'" '+(b?'title="'+esc(b.person)+' · 查看预约"':disabled?'disabled':'aria-pressed="'+!!selected+'"'))
+  'data-slot="'+m+'" aria-label="'+label+(b?(canOpen(b)?' 已预约，'+esc(b.person):' 已占用'):'')+'" '+(b?slotAction(b):disabled?'disabled':'aria-pressed="'+!!selected+'"'))
 }
 function pick(m){
  if(state.user?.disabled||past(date,m)||!device().active||occupied(date,m,m+30))return refresh()
@@ -339,7 +354,7 @@ function book(b){
   username+field('真实姓名','person',b?.person,'text','required maxlength="48" placeholder="请输入预约人真实姓名" autocomplete="name" aria-describedby="contactHint"')+
   field(fixedPhone?'手机号码（已注册）':legacy?'手机号码（原预约可不填）':'手机号码','phone',phone,'tel',
    fixedPhone?'readonly aria-describedby="contactHint"':(legacy?'':'required ')+'maxlength="32" inputmode="tel" autocomplete="off" placeholder="请输入预约人手机号码" aria-describedby="contactHint"')+
-  '<p class="hint contact-hint" id="contactHint">预约获批后，所有访客都能看到完整姓名，并可点击查看手机号。号码仅供协调预约使用。再次预约前，须在「我的申请」补齐已结束预约的使用反馈，照片选填。</p>'+
+  '<p class="hint contact-hint" id="contactHint">公开日历只显示时段。预约获批后，管理员授权的组内成员可查看姓名和手机号，仅用于协调预约。再次预约前，须在「我的申请」补齐已结束预约的使用反馈，照片选填。</p>'+
   field('备注（选填）','note',b?.note,'text','maxlength="200" placeholder="填写实验用途或其他说明"')+
   '<p class="hint">'+(state.admin?'管理员提交后直接生效，同时段的待审批申请将自动驳回。':'管理员批准后生效。'+(state.mail?.ready?(state.mail.applicant?'审批结果将通知 '+esc(maskAddress(state.mail.applicant))+'。':'可在「我的申请」绑定邮箱，接收审批结果。'):'请在「我的申请」查看进度。'))+'</p>',
   x=>{
@@ -445,11 +460,13 @@ function matchesFilter(b){
  return filter==='全部'||(filter==='已批准'&&tab!==2?approved(b):status(b)===filter)
 }
 function records(){
+ const limited=tab===2&&!canCoordinate()
+ const placeholder=limited?'日期或时段':state.admin?'姓名、用户名或 #编号':'姓名、日期或 #编号'
  const choices=tab===2?['全部','已批准','使用中','已结束']:['全部','待审批','已批准','已驳回','已过期','已取消']
  if(tab===1||state.admin)choices.push('待反馈','已反馈','仪器异常')
  const caption=['待反馈','已反馈','仪器异常'].includes(filter)&&tab!==1?'打开记录详情可查看已提交的反馈和照片。仅原申请人能提交反馈。':
-  tab===1?'登录同一账号即可跨设备查看和补交反馈。如需关联注册前的预约，请联系管理员核实身份。':tab===3?'请在开始时间前处理申请。批准后，相同时段的其他申请会自动驳回。':'日历和预约记录只展示已获批准的预约。'
- return (tab===1||tab===3?mailBanner():'')+'<section class="records"><div class="controls"><div class="search">'+icon('search')+'<input type="search" id="query" value="'+esc(query)+'" oninput="query=this.value;renderBookingList()" placeholder="'+(state.admin?'姓名、用户名或 #编号':'姓名、日期或 #编号')+'"></div><select aria-label="筛选状态" onchange="filter=this.value;draw()">'+options(choices.map(v=>[v,v==='全部'?'全部状态':v]),filter)+'</select></div>'+feedbackFilters()+'<p class="caption">'+caption+'</p><div id="list"></div></section>'
+  tab===1?'登录同一账号即可跨设备查看和补交反馈。如需关联注册前的预约，请联系管理员核实身份。':tab===3?'请在开始时间前处理申请。批准后，相同时段的其他申请会自动驳回。':limited?'公开排期只显示占用时段。查看其他预约人的姓名和手机号需要管理员授权。':'日历和预约记录只展示已获批准的预约。'
+ return (tab===1||tab===3?mailBanner():'')+'<section class="records"><div class="controls"><div class="search">'+icon('search')+'<input type="search" id="query" value="'+esc(query)+'" oninput="query=this.value;renderBookingList()" placeholder="'+placeholder+'"></div><select aria-label="筛选状态" onchange="filter=this.value;draw()">'+options(choices.map(v=>[v,v==='全部'?'全部状态':v]),filter)+'</select></div>'+feedbackFilters()+'<p class="caption">'+caption+'</p><div id="list"></div></section>'
 }
 function badge(b){
  if(b.feedbackDue)return '<span class="badge waiting">待反馈</span>'
@@ -461,12 +478,16 @@ function renderBookingList(){
  const q=query.toLowerCase().trim()
  const rows=state.bookings.filter(b=>tab===1?b.mine:tab===2?approved(b):state.admin)
  .filter(matchesFilter)
- .filter(b=>q.startsWith('#')?q==='#'+b.id:[b.person,b.day,cn(b.day),times(b),state.admin?b.username:''].join(' ').toLowerCase().includes(q))
- .sort((a,b)=>tab===1?b.id-a.id:tab===3&&filter==='待审批'?a.day.localeCompare(b.day)||a.start-b.start||a.id-b.id:b.day.localeCompare(a.day)||b.start-a.start||b.id-a.id)
+ .filter(b=>q.startsWith('#')?canOpen(b)&&q==='#'+b.id:[canOpen(b)?b.person:'',b.day,cn(b.day),times(b),state.admin?b.username:''].join(' ').toLowerCase().includes(q))
+ .sort((a,b)=>tab===1?b.id-a.id:tab===3&&filter==='待审批'?a.day.localeCompare(b.day)||a.start-b.start||a.id-b.id:b.day.localeCompare(a.day)||b.start-a.start||(b.id||0)-(a.id||0))
  const zero=q||['待反馈','已反馈','仪器异常'].includes(filter)?'没有匹配的申请':tab===3&&filter==='待审批'?'暂无待审批申请':tab===1&&filter==='全部'?'还没有提交申请':'暂无记录'
- $('#list').innerHTML=rows.map(b=>btn('detail('+b.id+')',
-  '<div class="who"><b>'+esc(b.person)+'</b><small>'+esc(device().name)+' · #'+b.id+'</small></div>'+
-  '<div class="when">'+b.day+' 周'+week[weekday(b.day)]+'<small>'+times(b)+'</small></div>'+badge(b)+icon('right'),'record')).join('')||
+ $('#list').innerHTML=rows.map(b=>{
+  const when='<div class="when">'+b.day+' 周'+week[weekday(b.day)]+'<small>'+times(b)+'</small></div>'
+  if(!canOpen(b))return '<div class="record occupancy"><div class="who"><b>'+esc(device().name)+'</b></div>'+when+
+   '<span class="badge">'+(status(b)==='已结束'?'已结束':'已占用')+'</span></div>'
+  return btn('detail('+b.id+')','<div class="who"><b>'+esc(b.person)+'</b><small>'+esc(device().name)+' · #'+b.id+'</small></div>'+
+   when+badge(b)+icon('right'),'record')
+ }).join('')||
   '<div class="empty">'+icon(tab===3?'review':'calendar')+'<h3>'+zero+'</h3>'+(tab===1&&!q?btn('go(0)','查看预约日历','link'):'')+'</div>'
 }
 function phoneLink(value){
@@ -476,13 +497,14 @@ function phoneLink(value){
  return '<a class="call-number" href="tel:'+number+'" aria-label="拨打 '+number+'">'+icon('phone')+number+'</a>'
 }
 async function revealPhone(button,id){
+ if(!canOpen(find(id)))return refresh()
  const row=button.parentElement,error=$('#error')
  button.disabled=true
  button.textContent='正在查询…'
  error.textContent=''
  try{
   const {phone}=await requestAction({action:'bookingPhone',id})
-  if(!button.isConnected||!dlg.open)return
+  if(!button.isConnected||!dlg.open||!canOpen(find(id)))return
   row.innerHTML=phoneLink(phone)
   row.querySelector('a')?.focus({preventScroll:true})
  }catch(e){
@@ -490,11 +512,12 @@ async function revealPhone(button,id){
   button.disabled=false
   button.innerHTML=icon('phone')+'查看手机号'
   error.textContent=/[\u4e00-\u9fa5]/.test(e.message)?e.message:'查询失败，请重试'
+  await refresh(false)
  }
 }
 function detail(id){
  const b=find(id)
- if(!b)return toast('记录已更新，请刷新后查看')
+ if(!canOpen(b))return toast('记录已更新，请刷新后查看')
  let extra='',actions=''
  if(state.admin&&pending(b)){
   const other=conflicts(b.day,b.start,b.end).length-1
@@ -509,7 +532,7 @@ function detail(id){
  else if(status(b)==='已过期')extra='<p class="hint">开始前未获批准，请重新申请。</p>'
  const pairs=[['申请编号','#'+b.id],['仪器',device().name],['申请人',b.person],['预约日期',b.day+' 周'+week[weekday(b.day)]],['使用时间',times(b)]]
  const privateView=b.mine||state.admin
- if(privateView||approved(b)){
+ if(privateView||state.user?.contactAccess&&approved(b)){
   const contact=privateView?phoneLink(b.phone):btn('revealPhone(this,'+b.id+')',icon('phone')+'查看手机号','link reveal-phone')
   pairs.splice(3,0,['手机号码',null,contact])
  }
@@ -525,7 +548,7 @@ function detail(id){
   }else extra='<p class="hint feedback-explain">本次预约已结束，等待申请人提交使用反馈。</p>'
  }
  if(b.reason)pairs.push(['驳回原因',b.reason])
- modal('申请详情','<dl><div><dt>状态</dt><dd>'+badge(b)+'</dd></div>'+pairs.map(([k,v,contact])=>'<div><dt>'+k+'</dt><dd'+(contact?' aria-live="polite"':'')+'>'+(contact??esc(v))+'</dd></div>').join('')+'</dl>'+extra+(actions?'<footer>'+actions+'</footer>':''))
+ modal('申请详情','<dl'+(privateView?'':' data-contact-id="'+b.id+'"')+'><div><dt>状态</dt><dd>'+badge(b)+'</dd></div>'+pairs.map(([k,v,contact])=>'<div><dt>'+k+'</dt><dd'+(contact?' aria-live="polite"':'')+'>'+(contact??esc(v))+'</dd></div>').join('')+'</dl>'+extra+(actions?'<footer>'+actions+'</footer>':''))
 }
 function reject(id){
  modal('驳回申请',field('驳回原因（选填）','reason','','text','maxlength="120" placeholder="申请人可查看驳回原因"'),x=>post({...x,action:'reject',id},'申请已驳回'),'确认驳回')
@@ -822,7 +845,7 @@ function mailRoute(){
  else if(/^unsubscribe=[0-9a-f-]{36}$/i.test(route))removeEmail(route.slice('unsubscribe='.length))
 }
 function help(){
- modal('预约帮助','<p>首次预约请在右上角选择「登录 / 注册」，使用本人手机号、用户名和密码注册。下次可用用户名或手机号登录，手机和电脑都能查看自己的申请。公共设备用完请退出登录。</p><p>开放时段为北京时间 08:00 至 22:00。点击第一格和最后一格，即可选择连续时段。也可在申请表中调整时间。</p><p>新预约请填写真实姓名，手机号由账号自动带入。预约获批后，所有访客都能看到完整姓名。在日历或预约记录中打开详情，点击「查看手机号」即可联系预约人。请仅用于协调预约。</p><p>到达预约结束时间后，在「我的申请」选择待反馈记录，填写仪器状态。如有异常，请说明情况。照片选填。补齐所有待反馈记录后即可再次预约。反馈和照片仅申请人及管理员可以查看，点击照片可双指或滚轮缩放。</p><p>个人申请获批后才会出现在日历上。管理员批准一份申请后，系统会驳回同时段的其他申请。开始前未获批准的申请会过期。</p><p>登录后打开「我的申请」，可查看进度或按时间段导出 Excel。导出包含仪器状态和情况说明。注册前的预约需联系管理员，核实身份后逐条关联。</p><p>如需取消或修改，请联系管理员。管理员登录后可审批申请、为已注册用户新建预约，或在「预约记录」导出指定时间段的记录。在旧预约详情中点击「关联个人账号」，核实本人后即可关联。</p><p>管理员可在「管理员 → 用户管理」按用户名或手机号查找用户，查看该账号的预约记录，可填写禁用原因，选择禁用期限，也可修改设置或提前解除。在用户详情中打开「禁用历史」，可按时间倒序查看该用户历次禁用的原因、开始时间和解除情况。用户登录后可在预约日历和「我的账号」查看原因和解除时间。到达指定的北京时间，系统将自动恢复预约权限。禁用期间已批准的预约保留，仍可查看记录和提交反馈。个人忘记密码时，请联系管理员核实身份并重置密码。临时密码在 30 分钟内有效，登录后需设置新密码。</p><p>申请人可在「我的申请」绑定邮箱，接收审批结果，也可随时解除绑定。</p><p>管理员可在「邮件通知」绑定邮箱并查看邮件额度。暂停新申请提醒后，仍可用此邮箱找回密码。更换管理员邮箱或发件配置时，需先通过原邮箱验证。</p><p>忘记管理员密码时，请在登录页选择「忘记密码？」并用已绑定的管理员邮箱接收验证码。未绑定或无法收件，请联系站点维护者。</p>')
+ modal('预约帮助','<p>首次预约请在右上角选择「登录 / 注册」，使用本人手机号、用户名和密码注册。下次可用用户名或手机号登录，手机和电脑都能查看自己的申请。公共设备用完请退出登录。</p><p>开放时段为北京时间 08:00 至 22:00。点击第一格和最后一格，即可选择连续时段。也可在申请表中调整时间。</p><p>新预约请填写真实姓名，手机号由账号自动带入。公开日历只显示空闲和占用时段。除本人和管理员外，只有管理员授权的组内成员能看到已批准预约的姓名，并可点击「查看手机号」协调预约。注册不会自动获得此权限。</p><p>到达预约结束时间后，在「我的申请」选择待反馈记录，填写仪器状态。如有异常，请说明情况。照片选填。补齐所有待反馈记录后即可再次预约。反馈和照片仅申请人及管理员可以查看，点击照片可双指或滚轮缩放。</p><p>个人申请获批后才会出现在日历上。管理员批准一份申请后，系统会驳回同时段的其他申请。开始前未获批准的申请会过期。</p><p>登录后打开「我的申请」，可查看进度或按时间段导出 Excel。导出包含仪器状态和情况说明。注册前的预约需联系管理员，核实身份后逐条关联。</p><p>如需取消或修改，请联系管理员。管理员登录后可审批申请、为已注册用户新建预约，或在「预约记录」导出指定时间段的记录。在旧预约详情中点击「关联个人账号」，核实本人后即可关联。</p><p>管理员可在「管理员 → 用户管理」按用户名或手机号查找用户，查看该账号的预约记录，可填写禁用原因，选择禁用期限，也可修改设置或提前解除。核实组内成员身份后，可在「联系方式权限」中授权查看，也可随时撤销。禁用期间暂停查看他人联系方式。在用户详情中打开「禁用历史」，可按时间倒序查看该用户历次禁用的原因、开始时间和解除情况。用户登录后可在预约日历和「我的账号」查看原因和解除时间。到达指定的北京时间，系统将自动恢复预约权限。禁用期间已批准的预约保留，仍可查看记录和提交反馈。个人忘记密码时，请联系管理员核实身份并重置密码。临时密码在 30 分钟内有效，登录后需设置新密码。</p><p>申请人可在「我的申请」绑定邮箱，接收审批结果，也可随时解除绑定。</p><p>管理员可在「邮件通知」绑定邮箱并查看邮件额度。暂停新申请提醒后，仍可用此邮箱找回密码。更换管理员邮箱或发件配置时，需先通过原邮箱验证。</p><p>忘记管理员密码时，请在登录页选择「忘记密码？」并用已绑定的管理员邮箱接收验证码。未绑定或无法收件，请联系站点维护者。</p>')
 }
 dlg.addEventListener('cancel',e=>{if(saving)e.preventDefault()})
 dlg.addEventListener('close',()=>{if(!dlg.open)dlg.replaceChildren()})

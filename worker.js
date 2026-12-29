@@ -45,8 +45,8 @@ function normalizeState(state){
 }
 
 const publicBooking=b=>b.review==='approved'&&!b.canceled
-// Older free-text names may include a phone number. Keep it off the public list.
-function publicBookingName(person){
+// Older free-text names may include a phone number. Keep it off group calendars.
+function groupBookingName(person){
  return String(person??'').replace(/[+＋(（]?\p{Nd}(?:[\s.()（）+＋\p{Pd}]*\p{Nd}){6,}[)）]?/gu,'').trim()||'预约人'
 }
 
@@ -68,7 +68,7 @@ function checkFeedbackGate(bookings,feedback,owner,phone,admin,now){
  }
 }
 
-function visibleBookings(bookings,admin,owner,feedback,accounts){
+function visibleBookings(bookings,admin,owner,feedback,accounts,contactAccess){
  const profiles=new Map()
  const now=Date.now()
  let reports
@@ -92,7 +92,10 @@ function visibleBookings(bookings,admin,owner,feedback,accounts){
    visible.push({...booking,mine})
   }else if(publicBooking(booking)){
    const {id,device,day,start,end,person,review}=booking
-   visible.push({id,device,day,start,end,review,mine:false,person:publicBookingName(person),note:''})
+   // Whitelist occupancy data. Even the booking ID stays out of the public calendar.
+   const slot={device,day,start,end,review,mine:false}
+   if(contactAccess)Object.assign(slot,{id,person:groupBookingName(person)})
+   visible.push(slot)
   }
  }
  return visible
@@ -256,11 +259,15 @@ export default {async fetch(req,env){
  const admin=s.sessions[token]>Date.now()
  const user=admin?null:env.accounts.session(token)
  const owner=user?.owner
- if(!feedbackRoute&&req.method==='GET')return send({
-  user:user?{username:user.username,phone:user.phone,...env.accounts.access(owner)}:null,
-  admin,usingDefault:admin&&!s.pass,devices:s.devices,bookings:visibleBookings(s.bookings,admin,owner,env.feedback,env.accounts),
-  mail:env.mail?.status(env.sender,admin,owner)??{ready:false,admin:'',applicant:''}
- })
+ if(!feedbackRoute&&req.method==='GET'){
+  const contactAccess=env.accounts.canViewContacts(owner)
+  return send({
+   user:user?{username:user.username,phone:user.phone,...env.accounts.access(owner),...(contactAccess?{contactAccess:true}:{})}:null,
+   admin,usingDefault:admin&&!s.pass,devices:s.devices,
+   bookings:visibleBookings(s.bookings,admin,owner,env.feedback,env.accounts,contactAccess),
+   mail:env.mail?.status(env.sender,admin,owner)??{ready:false,admin:'',applicant:''}
+  })
+ }
  check(req.method==='POST'&&req.headers.get('Content-Type')==='application/json'&&Number(req.headers.get('content-length')||0)<(feedbackRoute?450000:12000))
  const x=await req.json()
  check(x&&typeof x==='object'&&!Array.isArray(x)&&typeof x.action==='string')
@@ -287,6 +294,10 @@ export default {async fetch(req,env){
   check(admin,'请先登录管理员账号')
   return send(env.accounts.setDisabled(x.username,x.disabled,row.rev,s.sessions[token],x))
  }
+ if(a==='adminSetContactAccess'){
+  check(admin,'请先登录管理员账号')
+  return send(env.accounts.setContactAccess(x.username,x.contactAccess,row.rev,s.sessions[token]))
+ }
  if(a==='adminUsers'||a==='adminBlockHistory'){
   check(admin&&s.sessions[token]>Date.now()&&(await db.prepare('SELECT rev FROM state WHERE id=1').first())?.rev===row.rev,
     '请先登录管理员账号或刷新后重试')
@@ -294,10 +305,12 @@ export default {async fetch(req,env){
   return send({users:env.accounts.list(s.bookings)})
  }
  if(a==='bookingPhone'){
-  // Resolve one current public reservation on demand, independently of the calendar.
-  const booking=Number.isSafeInteger(x.id)&&x.id>0&&s.bookings.find(b=>b.id===x.id&&publicBooking(b))
-  check(booking,'该预约已不可查看，请刷新日历')
+  check(admin||user,'请先登录有查看权限的账号')
   check((await db.prepare('SELECT rev FROM state WHERE id=1').first())?.rev===row.rev,'排期已更新，请刷新后重试')
+  // Recheck the live session and grant on every lookup, even from an old tab.
+  const booking=Number.isSafeInteger(x.id)&&x.id>0&&s.bookings.find(b=>b.id===x.id&&publicBooking(b))
+  check(booking&&(s.sessions[token]>Date.now()||active()&&
+    (booking.ownerHash===owner||env.accounts.canViewContacts(owner))),'该预约已不可查看或无查看权限，请刷新日历')
   return send({phone:booking.phone||''})
  }
  if(a==='exportBookings'){

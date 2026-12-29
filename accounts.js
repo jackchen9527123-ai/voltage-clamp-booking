@@ -65,7 +65,7 @@ function userAccess(register=false,onLogin){
   (register?'minlength="2" maxlength="24" placeholder="2–24 位，中文、字母、数字、_ 或 -"':'maxlength="32" placeholder="请输入用户名或手机号"'))
  const phone=field('手机号码','phone','','tel','required maxlength="32" inputmode="tel" autocomplete="tel" placeholder="请输入本人手机号码"')
  const password=field('密码','password','','password','required minlength="8" maxlength="128" autocomplete="'+(register?'new-password':'current-password')+'" placeholder="'+(register?'至少 8 位':'请输入密码')+'"')
- const info=register?'请使用本人手机号。预约获批后，访客可看到完整姓名并点击查看手机号。':'忘记密码请联系管理员。拿到临时密码后，在这里登录并设置新密码。'
+ const info=register?'请使用本人手机号。预约获批后，仅本人、管理员和经授权的组内成员可查看姓名及手机号。':'忘记密码请联系管理员。拿到临时密码后，在这里登录并设置新密码。'
  modal('个人账号',
   '<div class="switch access-tabs">'+['登录','注册'].map((t,i)=>
    '<button type="button" aria-label="'+(i===+register?'当前页面 · ':'')+t+'" aria-pressed="'+(i===+register)+'" class="'+(i===+register?'selected':'')+'">'+t+'</button>').join('')+'</div>'+
@@ -124,7 +124,7 @@ function linkBooking(id){
   field('申请人用户名','username','','text','required maxlength="24" autocomplete="off" placeholder="请填写已注册的用户名"')+
   (b.phone?'<p class="hint">账号手机号须与此记录中的 '+esc(b.phone)+' 一致。</p>':
    field('补填本人注册手机号','phone','','tel','required maxlength="32" inputmode="tel" autocomplete="off" placeholder="输入申请人注册时的手机号"')+
-   '<p class="hint">记录已获批时，访客可点击查看补填的手机号。</p>')+
+   '<p class="hint">记录已获批时，经授权的组内成员可点击查看补填的手机号。</p>')+
   '<label class="confirm-owner"><input type="checkbox" required>我已向预约人核实用户名和手机号</label>',
   x=>post({action:'linkBooking',id,username:x.username.trim(),phone:x.phone},'已关联个人账号'),'确认关联')
 }

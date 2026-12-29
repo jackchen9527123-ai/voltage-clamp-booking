@@ -30,6 +30,7 @@ const oldData=JSON.stringify({devices:[],bookings:[oldBooking,
 const photo=Buffer.from([255,216,42,255,217])
 const fingerprint=()=>createHash('sha256').update(readFileSync(backup)).digest('hex')
 const row=(state,id)=>state.bookings.find(b=>b.id===id)
+const occupied=({device,day,start,end})=>({device,day,start,end,review:'approved',mine:false})
 const read=id=>({action:'readFeedback',id})
 
 function seedLegacy(){
@@ -98,8 +99,7 @@ try{
  const before=await guest()
  assert.equal(before.user,null)
  assert.equal(before.mail.applicant,'')
- assert.equal(row(before,1).mine,false)
- assert.equal(row(before,2),undefined)
+ assert.deepEqual(before.bookings,[occupied(oldBooking)])
  for(const action of [book,download,read(1),link,{action:'mailUnbind',scope:'applicant'}]){
   await guest({...action,ownerHash:oldOwner,admin:true,mine:true,username},false)
  }
@@ -145,7 +145,7 @@ try{
  await admin(link)
  assert.equal(row(await admin(),1).username,username)
  assert.equal(row(await alice(),1).mine,true)
- assert.equal(row(await alice(),2),undefined)
+ assert.deepEqual((await alice()).bookings.map(b=>b.id),[1])
  assert.equal((await alice(read(1))).note,'旧反馈')
  assert.equal((await alice(read(1))).photo,'data:image/jpeg;base64,'+photo.toString('base64'))
  assert.equal((await alice()).mail.applicant,'')
@@ -159,7 +159,7 @@ try{
  await admin({...missing,phone:otherPhone})
  assert.equal(row(await bob(),3).mine,true)
  assert.equal(row(await bob(),3).phone,otherPhone)
- assert.equal(row(await alice(),3),undefined)
+ assert.deepEqual((await alice()).bookings.map(b=>b.id),[1])
 
  const tablet=browser('',randomUUID())
  await tablet({...login,password:'wrong password'},false)
@@ -182,17 +182,16 @@ try{
  assert.equal(review,'pending')
  assert.equal(row(await admin(),id).username,username)
  assert.equal(row(await tablet(),id).note,book.note)
- assert.equal(row(await bob(),id),undefined)
+ assert.deepEqual((await bob()).bookings.filter(b=>!b.mine),[occupied(oldBooking)])
  await tablet({action:'approve',id},false)
  await admin({action:'approve',id})
  await admin({...book,id,phone:otherPhone},false)
- const publicRow=row(await guest(),id)
- assert.equal(publicRow.mine,false)
- assert.ok(!publicRow.username&&!publicRow.phone&&!publicRow.note)
- assert.deepEqual(await guest({action:'bookingPhone',id}),{phone})
+ assert.deepEqual((await guest()).bookings,[occupied(oldBooking),occupied(book)])
+ for(const api of [guest,bob])await api({action:'bookingPhone',id},false)
  const scheduled=await admin({...book,username:'Test2',person:'陈雨',phone:otherPhone,start:660,end:690})
  assert.equal(row(await bob(),scheduled.id).mine,true)
- assert.equal(row(await alice(),scheduled.id).mine,false)
+ assert.deepEqual((await alice()).bookings.filter(b=>!b.mine),[occupied({...book,start:660,end:690})])
+ await alice({action:'bookingPhone',id:scheduled.id},false)
 
  now=Date.parse(day+'T10:30:00+08:00')
  const later={...book,start:720,end:750}

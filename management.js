@@ -95,6 +95,15 @@ function managedProfile(user){
   '<div><b>'+esc(user.username)+'</b>'+phoneLink(user.phone)+'</div>'+disabledLabel(user)+'</div>'
 }
 
+function managedContact(user){
+ const granted=user.contactAccess===true
+ return '<section class="managed-contact" aria-label="联系方式权限">'+
+  '<div><b>联系方式权限</b><span class="badge'+(granted?' approved':'')+'">'+(granted?'已授权':'未授权')+'</span>'+
+  '<button type="button" class="link" id="toggleContactAccess">'+(granted?'撤销授权':'授权查看')+'</button></div>'+
+  '<small>'+(user.disabled?'禁用期间暂停查看。解除禁用后，仅已授权账号可查看。':
+   '授权后可查看已获批的预约中其他人的姓名和手机号。')+'</small></section>'
+}
+
 function managedBookings(user,term){
  if(!state?.admin)return
  // Only the server-resolved username connects a booking with this account.
@@ -106,6 +115,7 @@ function managedBookings(user,term){
   (user.disabled?'解除禁用':'禁用用户')+'</button></div>'+
   (user.disabled?'<div class="managed-block">'+blockDetails(user)+
    '<button type="button" class="link" id="editBlock">'+icon('edit')+'修改禁用设置</button></div>':'')+
+  managedContact(user)+
   '<button type="button" class="menu" id="blockHistory">'+icon('history')+'禁用历史'+icon('right')+'</button>'+
   '<div class="managed-head"><b>预约记录 · '+bookings.length+'</b></div>'
  const rows=bookings.map(b=>'<button type="button" class="directory-row">'+
@@ -116,6 +126,7 @@ function managedBookings(user,term){
  managementBack('用户管理',()=>manageUsers(term))
  $('#resetUser').onclick=()=>confirmUserReset(user,term)
  $('#toggleUser').onclick=()=>confirmBookingAccess(user,term)
+ $('#toggleContactAccess').onclick=()=>confirmContactAccess(user,term)
  $('#blockHistory').onclick=()=>managedBlockHistory(user,term)
  if(user.disabled)$('#editBlock').onclick=()=>confirmBookingAccess(user,term,true)
  watchDirectoryExpiry([user],users=>{
@@ -131,6 +142,25 @@ function managedBookings(user,term){
    managementBack('用户详情',()=>managedBookings(user,term))
   }
  })
+}
+
+function confirmContactAccess(user,term){
+ if(!state?.admin)return
+ const contactAccess=user.contactAccess!==true
+ const text=contactAccess?
+  '<p>请确认此账号属于课题组成员。授权后，该用户可在已批准且未取消的预约中查看预约人姓名，并点击查看手机号，方便协调仪器使用。</p>'+
+  '<p class="hint">该用户仍不能查看他人的备注和反馈、导出他人记录或管理预约。</p>'+
+  (user.disabled?'<p class="warning">该账号正在禁用中。授权将在解除禁用后生效。</p>':''):
+  '<p>撤销后，该用户将无法查看其他预约人的姓名和手机号。本人预约和使用反馈仍然保留。</p>'
+ modal(contactAccess?'授权查看联系方式':'撤销联系方式权限',managedProfile(user)+text,async()=>{
+  if(!state?.admin||saving)return
+  const ok=await post({action:'adminSetContactAccess',username:user.username,contactAccess},
+   contactAccess?'已授权查看联系方式':'已撤销联系方式权限',result=>{user={...user,contactAccess:result.contactAccess}})
+  if(ok&&state?.admin&&!dlg.open)managedBookings(user,term)
+ },contactAccess?'确认授权':'确认撤销')
+ const back=()=>managedBookings(user,term)
+ managementBack('用户详情',back)
+ dlg.querySelector('footer .secondary').onclick=back
 }
 
 function blockEntry({status,reason,since,expires,releasedAt}){

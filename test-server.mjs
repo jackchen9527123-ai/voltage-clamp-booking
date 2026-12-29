@@ -231,9 +231,9 @@ try{
  assert.equal((await api(undefined,key)).mail.applicant,'')
  assert.deepEqual(await api(credentials,key),{})
  assert.equal((await api(undefined,key)).mail.applicant,'applicant@example.invalid')
- assert.equal(state.bookings.length,1)
- assert.equal(state.bookings[0].id,2)
- assert.ok(!('phone' in state.bookings[0]))
+ const occupied={device:booking.device,day:booking.day,start:600,end:660,review:'approved',mine:false}
+ assert.deepEqual(state.bookings,[occupied])
+ assert.equal(typeof await api({action:'bookingPhone',id:2}),'string')
  assert.ok(!JSON.stringify(state).includes(booking.phone))
  const pending=(await api(undefined,key)).bookings[0]
  assert.equal(pending.mine,true)
@@ -256,13 +256,13 @@ try{
  assert.match(log,/^PRE_FEEDBACK_BACKUP_OK ADMIN_BOUND=true BOOKINGS=2$/m)
  for(const value of [email,'applicant@example.invalid',adminToken,phrase,resetHash,key,credentials.password,booking.phone,booking.person,booking.note])assert.ok(!log.includes(value))
  await start()
- const approved=(await api()).bookings[0]
+ assert.deepEqual((await api()).bookings,[{...occupied,start:booking.start,end:booking.end},occupied])
+ const approved=(await api(undefined,key)).bookings[0]
+ assert.equal(approved.id,1)
  assert.equal(approved.review,'approved')
- assert.equal(approved.note,'')
  assert.equal(approved.person,booking.person)
- assert.ok(!('phone' in approved))
- assert.equal((await api(undefined,key)).bookings[0].note,booking.note)
- assert.equal((await api(undefined,key)).bookings[0].phone,booking.phone)
+ assert.equal(approved.note,booking.note)
+ assert.equal(approved.phone,booking.phone)
  assert.equal((await api()).admin,false)
  // A leftover deployment secret cannot re-enable the old reset endpoint.
  assert.deepEqual(await api({action:'login',password:p}),{})
